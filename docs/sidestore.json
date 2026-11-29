@@ -16,7 +16,7 @@
         {
           "version": "1.0.56",
           "date": "2026-11-29",
-          "localizedDescription": "fix: 浅色主题按红果配色重做（浅灰底 + 橙色主色，不是纯白）",
+          "localizedDescription": "浅色主题照红果的配色重做：浅灰底、白色卡片、橙色主色，不再是纯白底",
           "downloadURL": "https://github.com/gengbo1999/hongguo-box/releases/latest/download/ShortDramaBox-unsigned.ipa",
           "size": 1155174,
           "minOSVersion": "17.0"
