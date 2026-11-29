@@ -16,7 +16,7 @@
         {
           "version": "1.0.57",
           "date": "2026-11-29",
-          "localizedDescription": "fix: 推荐页预览进度回写；播放页留白改成模糊底",
+          "localizedDescription": "推荐页看到一半点画面进去，接着同一集同一秒播；播放页不再是整块黑，改成封面模糊底，选集面板白底。",
           "downloadURL": "https://github.com/gengbo1999/hongguo-box/releases/latest/download/ShortDramaBox-unsigned.ipa",
           "size": 1164269,
           "minOSVersion": "17.0"
