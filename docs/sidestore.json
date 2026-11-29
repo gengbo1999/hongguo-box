@@ -14,11 +14,11 @@
       "screenshots": [],
       "versions": [
         {
-          "version": "1.0.54",
-          "date": "2026-11-26",
-          "localizedDescription": "更新到 1.0.54：修复红果站点 vid_list 换成 v1_ token 导致的清晰度掉档，恢复 1080p",
+          "version": "1.0.55",
+          "date": "2026-11-29",
+          "localizedDescription": "更新到 1.0.55",
           "downloadURL": "https://github.com/gengbo1999/hongguo-box/releases/latest/download/ShortDramaBox-unsigned.ipa",
-          "size": 1137054,
+          "size": 1143166,
           "minOSVersion": "17.0"
         }
       ]
