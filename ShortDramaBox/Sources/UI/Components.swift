@@ -38,17 +38,41 @@ final class WatchStore: ObservableObject {
     func clear() { items = []; save() }
 }
 
-/// 浅色主题：跟红果一样的白底 + 浅灰卡片。
+/// 浅色主题：按红果短剧的取色来，不是纯白底。
+///
+/// 取色依据（红果官方 H5 7.4.7.32 的样式表与 App 弹窗实测）：
+/// 页面底色是冷调浅灰（CSS 主色阶 #f1f1f5 / #fafafc，弹窗浅面 #F3F3F3），
+/// 卡片白色 #FFFFFF，正文近黑 #131414，次要文字 #9C9CA7，
+/// 主色是橙 #FF7F0F（下载按钮/图标描边实测 #FF7F0F–#FF8E2B）。
 ///
 /// 只服务「内容页」（首页/分类/搜索/记录/详情）。推荐流和播放页是视频场景，
 /// 各自铺黑底、自己压深色，不引用这里的颜色 —— 否则状态栏白字会压在浅色背景上。
 enum HGTheme {
-    /// 卡片/输入框/未选中格子的浅灰填充
-    static let fill = Color.black.opacity(0.05)
+    /// 页面底色（不是纯白，红果用的是浅灰）
+    static let bg = Color(red: 0.957, green: 0.957, blue: 0.969)
+    /// 卡片
+    static let card = Color.white
+    /// 输入框 / 未选中格子 / 浅灰填充
+    static let fill = Color(red: 0.925, green: 0.925, blue: 0.941)
     /// 封面占位
-    static let cover = Color.black.opacity(0.06)
-    /// 选中态浅粉底（选集里「正在看」的那一集）
-    static let selected = Color.pink.opacity(0.16)
+    static let cover = Color(red: 0.910, green: 0.910, blue: 0.929)
+    /// 分割线
+    static let divider = Color(red: 0.902, green: 0.902, blue: 0.910)
+    /// 正文
+    static let text = Color(red: 0.075, green: 0.078, blue: 0.078)
+    /// 次要文字
+    static let sub = Color(red: 0.612, green: 0.612, blue: 0.655)
+    /// 主色（红果的橙）
+    static let accent = Color(red: 1.0, green: 0.498, blue: 0.059)
+    /// 主色淡底
+    static let accentSoft = Color(red: 1.0, green: 0.498, blue: 0.059).opacity(0.12)
+    /// 选中态（选集里「正在看」的那一集）
+    static let selected = accentSoft
+    /// 主按钮渐变（红果的 CTA 是橙渐变）
+    static let accentGradient = LinearGradient(
+        colors: [Color(red: 1.0, green: 0.647, blue: 0.212),
+                 Color(red: 1.0, green: 0.400, blue: 0.000)],
+        startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
 struct PosterCard: View {

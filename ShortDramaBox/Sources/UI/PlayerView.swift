@@ -221,7 +221,7 @@ struct PlayerView: View {
                     }
                     if speed != 1.0 {
                         Text("·").opacity(0.5)
-                        Text(String(format: "%gx", speed)).foregroundStyle(.pink)
+                        Text(String(format: "%gx", speed)).foregroundStyle(HGTheme.accent)
                     }
                 }
                 .font(.system(size: 11)).foregroundStyle(.white.opacity(0.7))
@@ -297,7 +297,7 @@ struct PlayerView: View {
                 .font(.system(size: 14, weight: on ? .semibold : .regular))
                 .foregroundStyle(on ? Color.white : Color.primary)
                 .padding(.horizontal, 15).padding(.vertical, 10)
-                .background(on ? Color.pink : Color.secondary.opacity(0.13))
+                .background(on ? HGTheme.accent : Color.secondary.opacity(0.13))
                 .clipShape(Capsule())
                 .overlay(Capsule().stroke(on ? Color.clear : Color.secondary.opacity(0.28), lineWidth: 1))
         }
@@ -318,12 +318,12 @@ struct PlayerView: View {
             }
             .foregroundStyle(on ? Color.white : Color.primary)
             .padding(.horizontal, 14).padding(.vertical, 9)
-            .background(on ? Color.pink : Color.secondary.opacity(0.13))
+            .background(on ? HGTheme.accent : Color.secondary.opacity(0.13))
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
                     .stroke(on ? Color.clear
-                               : (current ? Color.pink : Color.secondary.opacity(0.28)),
+                               : (current ? HGTheme.accent : Color.secondary.opacity(0.28)),
                             lineWidth: current && !on ? 1.8 : 1)
             )
         }
@@ -341,10 +341,10 @@ struct PlayerView: View {
                 .font(.system(size: multiSeason ? 12 : 14, weight: on ? .semibold : .regular))
                 .foregroundStyle(on ? Color.white : Color.primary)
                 .frame(maxWidth: .infinity, minHeight: 42)
-                .background(on ? Color.pink : Color.secondary.opacity(0.11))
+                .background(on ? HGTheme.accent : Color.secondary.opacity(0.11))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10)
-                    .stroke(playing && !on ? Color.pink : Color.clear, lineWidth: 1.5))
+                    .stroke(playing && !on ? HGTheme.accent : Color.clear, lineWidth: 1.5))
         }
         .buttonStyle(.plain)
     }
@@ -731,7 +731,7 @@ private struct EpisodePage: View {
                         .disabled(retrying)
                         Text("上下滑动换一集").font(.caption2).foregroundStyle(.white.opacity(0.5))
                     } else {
-                        ProgressView(value: progress).tint(.pink).frame(width: 220)
+                        ProgressView(value: progress).tint(HGTheme.accent).frame(width: 220)
                         Text(status).font(.footnote).foregroundStyle(.white.opacity(0.8))
                     }
                 }
@@ -906,7 +906,7 @@ private struct ScrubBar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.3))
                     .frame(height: track)
-                Capsule().fill(.pink)
+                Capsule().fill(HGTheme.accent)
                     .frame(width: w * frac, height: track)
                 Circle().fill(.white)
                     .frame(width: knob, height: knob)

@@ -23,7 +23,7 @@ enum FeedKind: String, CaseIterable {
 
     var tint: Color {
         switch self {
-        case .new: return .pink
+        case .new: return HGTheme.accent
         case .hot: return .orange
         }
     }
@@ -643,7 +643,7 @@ private struct FeedCard: View {
                         Text("第 \(ep.displayNumber) 集")
                             .font(.system(size: 12, weight: .medium))
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(.pink.opacity(0.85)).clipShape(Capsule())
+                            .background(HGTheme.accent).clipShape(Capsule())
                     }
                     Text("共 \(item.series.episodeCount) 集")
                         .font(.system(size: 12)).foregroundStyle(.white.opacity(0.75))
@@ -726,7 +726,7 @@ private struct FeedCard: View {
         VStack(spacing: 12) {
             switch item.status {
             case .downloading(let p):
-                ProgressView(value: p).tint(.pink).frame(width: 180)
+                ProgressView(value: p).tint(HGTheme.accent).frame(width: 180)
                 Text("解密中 \(Int(p * 100))%").font(.footnote).foregroundStyle(.white.opacity(0.85))
             case .failed(let m):
                 Image(systemName: "exclamationmark.triangle").font(.system(size: 30))
@@ -734,7 +734,7 @@ private struct FeedCard: View {
                 Text(m).font(.footnote).foregroundStyle(.white.opacity(0.85))
                 Text("上滑看下一部").font(.caption2).foregroundStyle(.white.opacity(0.5))
             default:
-                ProgressView().tint(.pink)
+                ProgressView().tint(HGTheme.accent)
                 Text("正在准备片源…").font(.footnote).foregroundStyle(.white.opacity(0.85))
             }
         }
@@ -815,7 +815,7 @@ struct FeedView: View {
             Color.black.ignoresSafeArea()
             if model.loading {
                 VStack(spacing: 10) {
-                    ProgressView().tint(.pink)
+                    ProgressView().tint(HGTheme.accent)
                     Text("正在准备推荐…").font(.footnote).foregroundStyle(.white.opacity(0.8))
                 }
             } else if let e = model.error {

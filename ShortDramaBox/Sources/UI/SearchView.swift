@@ -95,11 +95,13 @@ struct SearchView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(Color.secondary.opacity(0.12))
+        .background(HGTheme.card)
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
+            .stroke(HGTheme.divider, lineWidth: 0.5))
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.regularMaterial)
+        .background(HGTheme.bg)
     }
 
     // MARK: - 各状态视图
@@ -240,6 +242,8 @@ struct HistoryView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(HGTheme.bg)
         }
     }
 }

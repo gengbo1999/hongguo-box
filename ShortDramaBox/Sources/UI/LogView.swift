@@ -59,7 +59,7 @@ struct LogView: View {
             HStack(spacing: 10) {
                 Button(copied ? "已复制 ✓" : "复制全部") { copyAll() }
                     .buttonStyle(.borderedProminent)
-                    .tint(.pink)
+                    .tint(HGTheme.accent)
                 Button("刷新") { reload() }
                     .buttonStyle(.bordered)
                 Button("清空", role: .destructive) { confirmClear = true }

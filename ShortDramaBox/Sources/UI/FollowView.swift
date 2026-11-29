@@ -16,7 +16,7 @@ struct FollowListView: View {
                             Label("\(store.updateCount) 部短剧更新了新一季",
                                   systemImage: "bell.badge.fill")
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.pink)
+                                .foregroundStyle(HGTheme.accent)
                         }
                     }
                     Section {
@@ -34,6 +34,8 @@ struct FollowListView: View {
                         }
                     }
                 }
+                .scrollContentBackground(.hidden)
+                .background(HGTheme.bg)
             }
         }
     }
@@ -56,7 +58,7 @@ struct FollowListView: View {
                         Text("新一季")
                             .font(.system(size: 9, weight: .bold))
                             .padding(.horizontal, 5).padding(.vertical, 2)
-                            .background(.pink).foregroundStyle(.white)
+                            .background(HGTheme.accent).foregroundStyle(.white)
                             .clipShape(RoundedRectangle(cornerRadius: 4))
                             .offset(x: -3, y: -3)
                     }
@@ -69,7 +71,7 @@ struct FollowListView: View {
                 if group.hasUpdate, let latest = group.latest {
                     Text("\(latest.displayName)已上线")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.pink)
+                        .foregroundStyle(HGTheme.accent)
                 }
             }
         }

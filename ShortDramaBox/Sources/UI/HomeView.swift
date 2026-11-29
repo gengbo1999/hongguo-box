@@ -268,10 +268,11 @@ struct BrowseView: View {
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 7)
-                        .background(tag == b.tag ? Color.pink.opacity(0.85)
-                                                 : HGTheme.fill)
-                        .foregroundStyle(tag == b.tag ? Color.white : Color.primary)
+                        .background(tag == b.tag ? HGTheme.accent : HGTheme.card)
+                        .foregroundStyle(tag == b.tag ? Color.white : HGTheme.text)
                         .clipShape(Capsule())
+                        .overlay(Capsule().stroke(tag == b.tag ? Color.clear : HGTheme.divider,
+                                                  lineWidth: 0.5))
                 }
                 .buttonStyle(.plain)
             }
@@ -304,13 +305,15 @@ private struct AllTagsView: View {
                     HStack {
                         Text(b.tag).foregroundStyle(.primary)
                         if selected == b.tag {
-                            Image(systemName: "checkmark").foregroundStyle(.pink)
+                            Image(systemName: "checkmark").foregroundStyle(HGTheme.accent)
                         }
                         Spacer()
                         Text("\(b.count) 部").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(HGTheme.bg)
             .navigationTitle("全部标签（\(buckets.count)）")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $q, prompt: "找标签")

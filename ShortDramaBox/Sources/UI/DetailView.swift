@@ -39,15 +39,22 @@ struct DetailView: View {
                         }
                     } label: {
                         Label("继续观看 第\(p.episode)集", systemImage: "play.circle.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(HGTheme.accentGradient)
+                            .clipShape(RoundedRectangle(cornerRadius: 22))
+                            .padding(.horizontal)
                     }
-                    .buttonStyle(.borderedProminent).tint(.pink).padding(.horizontal)
+                    .buttonStyle(.plain)
                 }
                 if loading { ProgressView().frame(maxWidth: .infinity) }
                 else { episodeGrid }
                 if !siblings.isEmpty { otherSeasons }
             }.padding(.vertical)
         }
+        .background(HGTheme.bg)
         .navigationTitle(detail.title).navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .overlay(alignment: .top) {
@@ -95,7 +102,7 @@ struct DetailView: View {
                 }
                 if !detail.tags.isEmpty {
                     Text(detail.tags.prefix(4).joined(separator: " · "))
-                        .font(.system(size: 11)).foregroundStyle(.pink.opacity(0.9))
+                        .font(.system(size: 11)).foregroundStyle(HGTheme.accent.opacity(0.9))
                 }
                 Button {
                     follows.toggle(series: detail, siblings: siblings)
@@ -105,7 +112,7 @@ struct DetailView: View {
                         .font(.system(size: 12, weight: .semibold))
                 }
                 .buttonStyle(.bordered)
-                .tint(.pink)
+                .tint(HGTheme.accent)
                 .controlSize(.small)
             }
             Spacer()
@@ -126,9 +133,12 @@ struct DetailView: View {
                             .font(.system(size: 14, weight: watching == ep.displayNumber ? .bold : .regular))
                             .frame(maxWidth: .infinity, minHeight: 38)
                             .background(watching == ep.displayNumber
-                                        ? HGTheme.selected : HGTheme.fill)
+                                        ? HGTheme.selected : HGTheme.card)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
-                    }.buttonStyle(.plain).foregroundStyle(.primary)
+                            .overlay(RoundedRectangle(cornerRadius: 8)
+                                .stroke(HGTheme.divider, lineWidth: 0.5))
+                    }.buttonStyle(.plain)
+                        .foregroundStyle(watching == ep.displayNumber ? HGTheme.accent : HGTheme.text)
                 }
             }.padding(.horizontal)
         }
