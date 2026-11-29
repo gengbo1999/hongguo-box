@@ -1,30 +1,29 @@
-构建 #30  2026-10-21T02:26:16Z
-commit: 15eac65bf9f6be0f5ebac4a9e29e95149bb97ef1
-IPA 字节数: 22303084
+构建 #108  2026-11-29T09:53:04Z
+commit: adef545954f84f3db010a7284ba62e9e567e3ec0
+IPA 字节数: 1143166
 --- IPA 内容 ---
 Archive:  ShortDramaBox-unsigned.ipa
   Length      Date    Time    Name
 ---------  ---------- -----   ----
-        0  10-21-2026 02:26   Payload/
-        0  10-21-2026 02:26   Payload/ShortDramaBox.app/
-     5121  10-21-2026 02:26   Payload/ShortDramaBox.app/AppIcon60x60@2x.png
- 21482531  10-21-2026 02:26   Payload/ShortDramaBox.app/index.bin.z
-   353704  10-21-2026 02:26   Payload/ShortDramaBox.app/Assets.car
-     6753  10-21-2026 02:26   Payload/ShortDramaBox.app/AppIcon76x76@2x~ipad.png
-     1104  10-21-2026 02:26   Payload/ShortDramaBox.app/Info.plist
-        8  10-21-2026 02:26   Payload/ShortDramaBox.app/PkgInfo
-  2267608  10-21-2026 02:26   Payload/ShortDramaBox.app/ShortDramaBox
+        0  11-29-2026 09:53   Payload/
+        0  11-29-2026 09:53   Payload/ShortDramaBox.app/
+     5121  11-29-2026 09:53   Payload/ShortDramaBox.app/AppIcon60x60@2x.png
+   362063  11-29-2026 09:53   Payload/ShortDramaBox.app/Assets.car
+     6753  11-29-2026 09:53   Payload/ShortDramaBox.app/AppIcon76x76@2x~ipad.png
+     1259  11-29-2026 09:53   Payload/ShortDramaBox.app/Info.plist
+        8  11-29-2026 09:53   Payload/ShortDramaBox.app/PkgInfo
+  3277504  11-29-2026 09:53   Payload/ShortDramaBox.app/ShortDramaBox
 ---------                     -------
- 24116829                     9 files
+  3652708                     8 files
 app: /tmp/ck/Payload/ShortDramaBox.app
 --- Info.plist ---
 com.duanju.box
 短剧盒子
-1.0.30
+1.0.55
 17.0
 --- 可执行文件 ---
--rwxr-xr-x  1 runner  wheel  2267608 Oct 21 02:26 /tmp/ck/Payload/ShortDramaBox.app/ShortDramaBox
+-rwxr-xr-x  1 runner  wheel  3277504 Nov 29 09:53 /tmp/ck/Payload/ShortDramaBox.app/ShortDramaBox
 /tmp/ck/Payload/ShortDramaBox.app/ShortDramaBox: Mach-O 64-bit executable arm64
 Non-fat file: /tmp/ck/Payload/ShortDramaBox.app/ShortDramaBox is architecture: arm64
 --- SHA256 ---
-8f4399fcbd7babad468e9b3b28d5cb4fef8351d74d458d11947ad9f01d920563  ShortDramaBox-unsigned.ipa
+27dd12e00a6ebf56a08ab63b2ff60275811b6f23ef6d09ea769bd762b3f04ee7  ShortDramaBox-unsigned.ipa
