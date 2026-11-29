@@ -224,7 +224,7 @@ struct HistoryView: View {
                     } label: {
                         HStack(spacing: 12) {
                             AsyncImage(url: URL(string: it.cover)) { $0.resizable().aspectRatio(contentMode: .fill) }
-                                placeholder: { Rectangle().fill(Color.white.opacity(0.1)) }
+                                placeholder: { Rectangle().fill(HGTheme.cover) }
                                 .frame(width: 46, height: 62).clipShape(RoundedRectangle(cornerRadius: 6))
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(it.title).font(.system(size: 14, weight: .medium)).lineLimit(1)

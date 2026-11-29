@@ -38,6 +38,19 @@ final class WatchStore: ObservableObject {
     func clear() { items = []; save() }
 }
 
+/// 浅色主题：跟红果一样的白底 + 浅灰卡片。
+///
+/// 只服务「内容页」（首页/分类/搜索/记录/详情）。推荐流和播放页是视频场景，
+/// 各自铺黑底、自己压深色，不引用这里的颜色 —— 否则状态栏白字会压在浅色背景上。
+enum HGTheme {
+    /// 卡片/输入框/未选中格子的浅灰填充
+    static let fill = Color.black.opacity(0.05)
+    /// 封面占位
+    static let cover = Color.black.opacity(0.06)
+    /// 选中态浅粉底（选集里「正在看」的那一集）
+    static let selected = Color.pink.opacity(0.16)
+}
+
 struct PosterCard: View {
     let series: Series
     var width: CGFloat = 120
@@ -49,8 +62,8 @@ struct PosterCard: View {
                 AsyncImage(url: URL(string: series.cover)) { phase in
                     switch phase {
                     case .success(let img): img.resizable().aspectRatio(contentMode: .fill)
-                    default: Rectangle().fill(Color.white.opacity(0.08))
-                        .overlay(Image(systemName: "photo").foregroundStyle(.white.opacity(0.3)))
+                    default: Rectangle().fill(HGTheme.cover)
+                        .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
                     }
                 }
                 .frame(width: width, height: width * 4 / 3)
@@ -67,7 +80,7 @@ struct PosterCard: View {
                 }
             }
             Text(series.title).font(.system(size: 12)).lineLimit(2)
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(.primary)
                 // 固定两行高度，同一行卡片标题长短不一时也能对齐
                 .frame(width: width, height: 31, alignment: .topLeading)
             HStack(spacing: 4) {
@@ -80,7 +93,7 @@ struct PosterCard: View {
                 }
             }
             .font(.system(size: 10))
-            .foregroundStyle(.white.opacity(0.45))
+            .foregroundStyle(.secondary)
             .frame(width: width, height: 12, alignment: .leading)
         }
     }

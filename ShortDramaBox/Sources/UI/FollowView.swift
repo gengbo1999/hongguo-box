@@ -48,7 +48,7 @@ struct FollowListView: View {
     private func row(_ group: FollowGroup) -> some View {
         HStack(spacing: 12) {
             AsyncImage(url: URL(string: group.cover)) { $0.resizable().aspectRatio(contentMode: .fill) }
-                placeholder: { Rectangle().fill(Color.white.opacity(0.1)) }
+                placeholder: { Rectangle().fill(HGTheme.cover) }
                 .frame(width: 46, height: 62)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(alignment: .topLeading) {

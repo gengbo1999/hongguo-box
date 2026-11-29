@@ -17,7 +17,6 @@ struct DuanjuApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .preferredColorScheme(.dark)
         }
     }
 }
@@ -39,6 +38,9 @@ struct RootView: View {
                 .badge(follows.updateCount)
         }
         .tint(.pink)
+        // 和红果一样走浅色底：白底黑字，只有推荐流（全屏视频）保持深色，
+        // 状态栏白字压在视频上才看得清。播放页会在自己内部再压一层 dark。
+        .preferredColorScheme(tab == 0 ? .dark : .light)
         .task { await follows.refreshAll() }
         .onChange(of: tab) { t in HGLog.i("界面", "切到第 \(t) 个 Tab") }
     }

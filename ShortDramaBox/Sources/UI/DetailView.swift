@@ -28,12 +28,14 @@ struct DetailView: View {
                 header
                 if !detail.intro.isEmpty {
                     Text(detail.intro).font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.65)).padding(.horizontal)
+                        .foregroundStyle(.secondary).padding(.horizontal)
                 }
                 if let p = store.progress(seriesId: detail.id) {
                     Button {
-                        if p.episode >= 1 && p.episode <= episodes.count {
-                            play = playlistEpisode(for: episodes[p.episode - 1])
+                        // 记录里存的是 displayNumber（用户看到的集号），
+                        // 不是数组下标；多季剧按下标取会串集。
+                        if let ep = episodes.first(where: { $0.displayNumber == p.episode }) {
+                            play = playlistEpisode(for: ep)
                         }
                     } label: {
                         Label("继续观看 第\(p.episode)集", systemImage: "play.circle.fill")
@@ -60,6 +62,8 @@ struct DetailView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: sourceNotice)
+        // 内容页固定浅色：推荐流是深色的，从它弹出的详情 sheet 不能跟着黑。
+        .preferredColorScheme(.light)
         .fullScreenCover(item: $play) { ep in
             PlayerView(series: detail,
                        episodes: playlist.isEmpty ? episodes : playlist,
@@ -78,7 +82,7 @@ struct DetailView: View {
                 .frame(width: 110, height: 146)
                 .overlay {
                     AsyncImage(url: URL(string: detail.cover)) { $0.resizable().aspectRatio(contentMode: .fill) }
-                        placeholder: { Rectangle().fill(Color.white.opacity(0.08)) }
+                        placeholder: { Rectangle().fill(HGTheme.cover) }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 6) {
@@ -119,12 +123,12 @@ struct DetailView: View {
                 ForEach(episodes) { ep in
                     Button { play = playlistEpisode(for: ep) } label: {
                         Text("\(ep.displayNumber)")
-                            .font(.system(size: 14, weight: watching == ep.index ? .bold : .regular))
+                            .font(.system(size: 14, weight: watching == ep.displayNumber ? .bold : .regular))
                             .frame(maxWidth: .infinity, minHeight: 38)
-                            .background(watching == ep.index
-                                        ? Color.pink.opacity(0.35) : Color.white.opacity(0.08))
+                            .background(watching == ep.displayNumber
+                                        ? HGTheme.selected : HGTheme.fill)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
-                    }.buttonStyle(.plain).foregroundStyle(.white)
+                    }.buttonStyle(.plain).foregroundStyle(.primary)
                 }
             }.padding(.horizontal)
         }
@@ -142,7 +146,7 @@ struct DetailView: View {
                         NavigationLink { DetailView(series: s) } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 AsyncImage(url: URL(string: s.cover)) { $0.resizable().aspectRatio(contentMode: .fill) }
-                                    placeholder: { Rectangle().fill(Color.white.opacity(0.08)) }
+                                    placeholder: { Rectangle().fill(HGTheme.cover) }
                                     .frame(width: 88, height: 117)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                 Text(s.seasonMarker ?? s.title)
@@ -150,7 +154,7 @@ struct DetailView: View {
                                     .frame(width: 88, alignment: .leading)
                             }
                         }
-                        .buttonStyle(.plain).foregroundStyle(.white)
+                        .buttonStyle(.plain).foregroundStyle(.primary)
                     }
                 }.padding(.horizontal)
             }

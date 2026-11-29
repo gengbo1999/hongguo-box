@@ -269,8 +269,8 @@ struct BrowseView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 7)
                         .background(tag == b.tag ? Color.pink.opacity(0.85)
-                                                 : Color.white.opacity(0.12))
-                        .foregroundStyle(.white)
+                                                 : HGTheme.fill)
+                        .foregroundStyle(tag == b.tag ? Color.white : Color.primary)
                         .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)

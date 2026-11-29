@@ -106,6 +106,9 @@ struct PlayerView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: qualityOf[current.index])
         .sheet(isPresented: $showPanel) { panel }
+        // 播放页永远是黑底：状态栏白字、设置面板也走深色，
+        // 不跟随外面（现在默认浅色）的配色。
+        .preferredColorScheme(.dark)
     }
 
     /// 当前集是否退到了公网明文档；是则给出档位和可切来源。

@@ -460,12 +460,12 @@ final class FeedModel: ObservableObject {
         }
         if items[i].series.episodeCount == 0 { items[i].series.episodeCount = full.episodeCount }
 
-        // 固定从第 1 集开始。
+        // 接着上次看到的地方。
         //
-        // 这里以前是「有记录就接着上次那集，没有就随机一集」。推荐流是刷到就
-        // 顺眼看一眼的场景，一进来就是第 47 集、还是从半截开始，前情全断了，
-        // 接着看反而更割裂。想续看走「历史」页，或者在播放页里选集。
-        let ep = eps.first { $0.index == 1 } ?? eps[0]
+        // 这里一度写死「固定从第 1 集开始」：从推荐流点进去永远从头发车，
+        // 明明「记录」里存着进度却接不上。现在按观看记录选集 —— 记录那集还在
+        // 就播那集，播放页会自己 seek 到记录秒数；没有记录才从第 1 集起。
+        let ep = Self.resumeEpisode(in: eps, record: WatchStore.shared.progress(seriesId: series.id))
         items[i].episode = ep
         items[i].episodes = eps
         // 第一季可能没有季标记，而第二季有；统一让 helper 精确查一次再拼。
@@ -508,6 +508,24 @@ final class FeedModel: ObservableObject {
             // 取消不是错误：留成 .pending 等下次重来；真失败才报错。
             setStatus(i, (Task.isCancelled || paused) ? .pending : .failed("加载失败"))
         }
+    }
+
+    /// 推荐流起播集：有观看记录就接上记录那集，否则第 1 集。
+    ///
+    /// 按 `displayNumber` 找而不是 `index`：多季剧里 `episodeNumber` 才是
+    /// 用户看到的集号，播放页记录、比对续播进度也都用它。
+    nonisolated static func resumeEpisode(in eps: [Episode], record: WatchStore.Item?) -> Episode {
+        if let rec = record {
+            // 多季拼接后同一集号会重复出现，先按「哪一季 + 本季第几集」精确找。
+            if let hit = eps.first(where: { $0.seriesId == rec.seriesId && $0.displayNumber == rec.episode }) {
+                return hit
+            }
+            // 单季的集没有季标记（seriesId 为空），退回按集号找。
+            if let hit = eps.first(where: { $0.displayNumber == rec.episode }) {
+                return hit
+            }
+        }
+        return eps.first { $0.index == 1 } ?? eps[0]
     }
 
     /// 选档：优先能直接播的 1080p；一条都直接播不了就挑最高档走本机转码。
@@ -622,7 +640,7 @@ private struct FeedCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     if let ep = item.episode {
-                        Text("第 \(ep.index) 集")
+                        Text("第 \(ep.displayNumber) 集")
                             .font(.system(size: 12, weight: .medium))
                             .padding(.horizontal, 8).padding(.vertical, 3)
                             .background(.pink.opacity(0.85)).clipShape(Capsule())
@@ -744,6 +762,14 @@ private struct FeedCard: View {
         // 同播放页：限住前向缓冲，推荐页常驻的播放器不要越读越多
         p.currentItem?.preferredForwardBufferDuration = 6
         p.automaticallyWaitsToMinimizeStalling = false
+        // 预览也接着记录播：卡片画面和点进去后的播放页是同一秒，
+        // 不会「预览从头、点开又跳走」。记录不属于这一集就不 seek（文件对不上）。
+        if let ep = item.episode,
+           let rec = WatchStore.shared.progress(seriesId: item.series.id),
+           rec.episode == ep.displayNumber, rec.seconds > 3 {
+            p.seek(to: CMTime(seconds: rec.seconds, preferredTimescale: 600),
+                   toleranceBefore: .zero, toleranceAfter: .zero)
+        }
         player = p
         // 申请全局播放权：会把上一个还在播的画面停掉
         PlaybackCenter.shared.claim("feed:\(item.id)") { [weak p] in p?.pause() }
@@ -818,8 +844,6 @@ struct FeedView: View {
         // 点画面直接接着进度播，不再绕一层详情页
         // 关掉播放页后这一页自己会续上：onDisappear 把播放器拆了，
         // 回来 onAppear + isActive 会重新 start()。
-        // 原来这里还在 onDismiss 里按观看记录重解析 —— 推荐页现在固定在
-        // 第 1 集、不跟随记录，那个分支已经没有意义了。
         .fullScreenCover(item: $play) { t in
             PlayerView(series: t.series, episodes: t.episodes, start: t.start)
         }
@@ -832,24 +856,24 @@ struct FeedView: View {
         let it = model.items[i]
         if !it.episodes.isEmpty {
             let list = it.playlist.isEmpty ? it.episodes : it.playlist
-            play = PlayTarget(series: it.series, episodes: list, start: startEpisode(it, in: list))
+            play = PlayTarget(series: it.series, episodes: list,
+                              start: startEpisode(for: it.series.id, in: list))
             return
         }
         Task {
             guard let (s, eps) = try? await Catalog.detail(it.series.id), !eps.isEmpty else { return }
             let list = await MultiSeasonPlaylist.build(series: s, episodes: eps)
-            var filled = it
-            filled.episodes = eps
-            filled.playlist = list
-            play = PlayTarget(series: s, episodes: list, start: startEpisode(filled, in: list))
+            play = PlayTarget(series: s, episodes: list,
+                              start: startEpisode(for: it.series.id, in: list))
         }
     }
 
-    /// 推荐页进来的固定从第 1 集起（和上面卡片里播的是同一集，不会对不上）。
-    /// 续看走「历史」页。
-    private func startEpisode(_ it: FeedItem, in list: [Episode]) -> Episode {
-        let wantVid = it.episode?.vid
-        return list.first { $0.vid == wantVid } ?? list.first ?? it.episodes[0]
+    /// 点画面起播的集：接上最新观看记录，没有记录才从第 1 集起。
+    ///
+    /// 卡片上缓存的 `episode` 是解析那一刻定的，用户可能刚在播放页里往后
+    /// 看了几集，所以每次点进来都按最新记录重选，不能只信卡片。
+    private func startEpisode(for seriesID: String, in list: [Episode]) -> Episode {
+        FeedModel.resumeEpisode(in: list, record: WatchStore.shared.progress(seriesId: seriesID))
     }
 
     /// 原生竖向分页：每页正好一屏。
