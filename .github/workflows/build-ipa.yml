@@ -230,18 +230,23 @@ jobs:
         if: success()
         env:
           VER: ${{ steps.ver.outputs.version }}
+          # 第一个换行前的提交标题：SideStore 更新详情直接用它，
+          # 别再写成「更新到 1.0.N」这种谁都看不出来改了什么的文案
+          SUBJECT: ${{ github.event.head_commit.message }}
         run: |
           SIZE=$(stat -f%z ShortDramaBox-unsigned.ipa)
-          python3 - "$VER" "$SIZE" <<'PY'
+          python3 - "$VER" "$SIZE" "$SUBJECT" <<'PY'
           import datetime, json, pathlib, sys
           ver, size = sys.argv[1], int(sys.argv[2])
+          subject = (sys.argv[3] if len(sys.argv) > 3 else "").strip().splitlines()
+          desc = (subject[0][:200] if subject else "") or f"更新到 {ver}"
           p = pathlib.Path("docs/sidestore.json")
           data = json.loads(p.read_text(encoding="utf-8"))
           app = data["apps"][0]
           app["versions"] = [{
               "version": ver,
               "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
-              "localizedDescription": f"更新到 {ver}",
+              "localizedDescription": desc,
               "downloadURL": "https://github.com/gengbo1999/hongguo-box/releases/latest/download/ShortDramaBox-unsigned.ipa",
               "size": size,
               "minOSVersion": "17.0",
