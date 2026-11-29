@@ -106,8 +106,8 @@ struct PlayerView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: qualityOf[current.index])
         .sheet(isPresented: $showPanel) { panel }
-        // 播放页永远是黑底：状态栏白字、设置面板也走深色，
-        // 不跟随外面（现在默认浅色）的配色。
+        // 播放页本身仍按深色渲染：状态栏是白字，压在视频上才看得清。
+        // 只有「选集/倍速」面板跟 App 的浅色走（见 panel）。
         .preferredColorScheme(.dark)
     }
 
@@ -351,6 +351,8 @@ struct PlayerView: View {
 
     /// 播放设置：横向胶囊（不再纵向拉长）+ 选集网格
     private var panel: some View {
+        // 面板单独用浅色：红果的选集面板是白底黑字，
+        // 跟播放页的深色外框不是一回事。
         NavigationStack {
             List {
                 Section {
@@ -407,6 +409,7 @@ struct PlayerView: View {
                 }
             }
         }
+        .preferredColorScheme(.light)
     }
 
     /// 档位来源标记：本机转码 / 公开明文源
@@ -593,7 +596,11 @@ private struct EpisodePage: View {
 
     var body: some View {
         ZStack {
-            Color.black
+            // 先是模糊的剧封面，再叠视频。
+            // 横屏片源放在竖屏里，上下一定会留出两条；留白用纯黑的话
+            // 整页像块黑板，用户会说「背景还是黑的」。红果那边是拿画面
+            // 本身的色调做底（模糊 + 压暗），这里用封面做同一件事。
+            PlayerBackdrop(cover: episode.seriesCover.isEmpty ? series.cover : episode.seriesCover)
             if let p = player, ready {
                 // 与推荐页同一套渲染：AVPlayerLayer + 自定 videoGravity。
                 // VideoPlayer 自带控制条、尺寸算法也不一样，

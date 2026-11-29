@@ -45,8 +45,8 @@ final class WatchStore: ObservableObject {
 /// 卡片白色 #FFFFFF，正文近黑 #131414，次要文字 #9C9CA7，
 /// 主色是橙 #FF7F0F（下载按钮/图标描边实测 #FF7F0F–#FF8E2B）。
 ///
-/// 只服务「内容页」（首页/分类/搜索/记录/详情）。推荐流和播放页是视频场景，
-/// 各自铺黑底、自己压深色，不引用这里的颜色 —— 否则状态栏白字会压在浅色背景上。
+/// 只服务「内容页」（首页/分类/搜索/记录/详情）。推荐流仍是整屏视频（深色卡片）；
+/// 播放页跟随这套浅色（选集面板白底），视频四周的留白由 PlayerBackdrop 的模糊底补。
 enum HGTheme {
     /// 页面底色（不是纯白，红果用的是浅灰）
     static let bg = Color(red: 0.957, green: 0.957, blue: 0.969)
@@ -154,6 +154,37 @@ extension Series {
         case "dy": return Color(red: 0.10, green: 0.78, blue: 0.85)
         default: return Color(red: 0.95, green: 0.35, blue: 0.25)
         }
+    }
+}
+
+/// 播放页视频四周的底色：封面放大 → 模糊 → 压暗。
+///
+/// 片库里一半以上是横屏 1920x1080，竖屏手机上按「适应」显示时上下必然留两条。
+/// 这两条留白用纯黑，整页看起来就像一块黑板（用户直接问「红果里面是黑色吗」）。
+/// 红果的做法是拿画面本身的色调垫底：这里用剧封面做同样的模糊底，
+/// 竖屏片源铺满时它被完全盖住，不影响观感。
+struct PlayerBackdrop: View {
+    let cover: String
+
+    var body: some View {
+        GeometryReader { geo in
+            AsyncImage(url: URL(string: cover)) { phase in
+                if let img = phase.image {
+                    img.resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                } else {
+                    Color.black
+                }
+            }
+        }
+        .scaleEffect(1.2)          // 模糊会让边缘变透明，放大一点别露出黑边
+        .saturation(1.5)           // 多数剧封面本身偏暗，提一点色相才不像黑底
+        .blur(radius: 40, opaque: true)
+        .overlay(Color.black.opacity(0.42))
+        .clipped()
+        .ignoresSafeArea()
     }
 }
 

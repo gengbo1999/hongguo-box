@@ -73,7 +73,9 @@ struct PlayerLayerView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> PlayerHostView {
         let v = PlayerHostView()
-        v.backgroundColor = .black
+        // 背景交给 SwiftUI 的模糊底：播放层自己刷黑的话，
+        // 横屏片源上下的留白永远是黑的，底下铺什么都被盖住。
+        v.backgroundColor = .clear
         v.userFill = fill
         v.hint = videoSize
         v.attach(player)
@@ -108,12 +110,18 @@ final class PlayerHostView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
+        backgroundColor = .clear
+        isOpaque = false
         playerLayer.videoGravity = .resizeAspect
+        playerLayer.backgroundColor = UIColor.clear.cgColor
     }
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         isUserInteractionEnabled = false
+        backgroundColor = .clear
+        isOpaque = false
         playerLayer.videoGravity = .resizeAspect
+        playerLayer.backgroundColor = UIColor.clear.cgColor
     }
     deinit { sizeObs?.invalidate() }
 
@@ -576,6 +584,9 @@ private struct FeedCard: View {
 
     @State private var player: AVPlayer?
     @State private var ended: NSObjectProtocol?
+    /// 预览播放的进度回写定时器。推荐页是自动起播的，
+    /// 不记进度的话「看了 30 秒点进去」在播放页看来就是没看过，只能从头。
+    @State private var clock: Any?
     /// 画面填充模式（0 自动 / 1 铺满 / 2 适应），与播放器页共用
     @AppStorage("video_fit_mode") private var fitMode = 0
 
@@ -771,6 +782,13 @@ private struct FeedCard: View {
                    toleranceBefore: .zero, toleranceAfter: .zero)
         }
         player = p
+        // 预览也是一次真正的观看：每 5 秒把位置写进观看记录。
+        // 少了这一步，「在推荐页看了 30 秒 → 点画面进播放页」拿不到记录，
+        // 播放页只能从第 1 集第 0 秒开始 —— 就是用户说的「没续上」。
+        clock = p.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 1, preferredTimescale: 600), queue: .main) { t in
+                notePreview(t.seconds)
+            }
         // 申请全局播放权：会把上一个还在播的画面停掉
         PlaybackCenter.shared.claim("feed:\(item.id)") { [weak p] in p?.pause() }
         // 一集播完回到开头重播，画面一直在动
@@ -781,7 +799,25 @@ private struct FeedCard: View {
         if isActive { p.play() }
     }
 
+    /// 预览进度只往前走：同一部剧里只有「更靠后的集」或「同一集更靠后的秒数」才覆盖记录。
+    /// 否则用户看完第 9 集，推荐流又把第 1 集预览了 10 秒，记录就被冲回第 1 集。
+    private func notePreview(_ seconds: Double) {
+        guard let ep = item.episode, seconds.isFinite, seconds > 1 else { return }
+        if let old = WatchStore.shared.progress(seriesId: item.series.id) {
+            if old.episode > ep.displayNumber { return }
+            if old.episode == ep.displayNumber, old.seconds >= seconds { return }
+        }
+        WatchStore.shared.record(seriesId: item.series.id,
+                                 title: item.series.title,
+                                 cover: item.series.cover,
+                                 episode: ep.displayNumber,
+                                 seconds: seconds)
+    }
+
     private func teardown() {
+        // 拆播放器前把当前位置落一次：滑走/点开时不足 5 秒的那一段也不丢
+        if let p = player { notePreview(p.currentTime().seconds) }
+        if let c = clock { player?.removeTimeObserver(c); clock = nil }
         player?.pause()
         PlaybackCenter.shared.release("feed:\(item.id)")
         if let e = ended { NotificationCenter.default.removeObserver(e); ended = nil }
