@@ -7,8 +7,13 @@ let SPEEDS: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
 struct PlayerView: View {
     let series: Series
     let episodes: [Episode]
+    /// 推荐页点画面进来时，卡片已经播到的秒数。只给「点进来的那一集」用一次：
+    /// 拖动/翻页到别的集不能继承这个位置。
+    let startAt: Double?
     /// 退到公网明文档时，点「切到抖音源」交给详情页换源并续播。
     let onSwitchSource: ((Series) -> Void)?
+    /// 点进来时停在哪一集（起播位置只认这一集）
+    private let openedIndex: Int
     @State private var current: Episode
     @Environment(\.dismiss) private var dismiss
 
@@ -31,9 +36,12 @@ struct PlayerView: View {
     @State private var landscape = false
 
     init(series: Series, episodes: [Episode], start: Episode,
+         startAt: Double? = nil,
          onSwitchSource: ((Series) -> Void)? = nil) {
         self.series = series; self.episodes = episodes
+        self.startAt = startAt
         self.onSwitchSource = onSwitchSource
+        self.openedIndex = start.index
         _current = State(initialValue: start)
         _scrolledID = State(initialValue: start.index)
     }
@@ -49,6 +57,7 @@ struct PlayerView: View {
                         EpisodePage(
                             series: series,
                             episode: ep,
+                            resumeAt: ep.index == openedIndex ? startAt : nil,
                             isActive: ep.index == current.index,
                             speed: speed,
                             forceQuality: preferredQuality,
@@ -527,6 +536,8 @@ struct PlayerGestureLayer: View {
 private struct EpisodePage: View {
     let series: Series
     let episode: Episode
+    /// 推荐页点画面进来时卡片播到的秒数；只认第一次起播。
+    var resumeAt: Double? = nil
     let isActive: Bool
     let speed: Float
     let forceQuality: String?
@@ -547,6 +558,8 @@ private struct EpisodePage: View {
     @State private var scrubObs: Any?
     @State private var scrubObsOwner: AVPlayer?
     @State private var loadGen = 0
+    /// 推荐页带进来的位置已经用掉了（翻页回来不能再按它跳）。
+    @State private var usedResumeAt = false
     /// 当前播放位置（秒）
     @State private var position: Double = 0
     /// 这一集总时长（秒），0 表示还不知道
@@ -1056,15 +1069,25 @@ private struct ScrubBar: View {
             watchItem(p)
 
             // 续播：本页上次的位置优先（滑走再回来接得上），
-            // 其次是观看记录（退出去重进接得上）
-            var at = lastPosition
-            if at <= 3 {
-                let historyId = episode.seriesId.isEmpty ? series.id : episode.seriesId
-                at = WatchStore.shared.progress(seriesId: historyId)
-                    .flatMap { $0.episode == episode.displayNumber ? $0.seconds : nil } ?? 0
-            }
+            // 其次是推荐页点进来时卡片的位置（不依赖记录落盘），
+            // 最后才是观看记录（退出去重进接得上）。
+            let historyId = episode.seriesId.isEmpty ? series.id : episode.seriesId
+            let record = WatchStore.shared.progress(seriesId: historyId)
+            let preview = usedResumeAt ? nil : resumeAt
+            usedResumeAt = true
+            let at = ResumePoint.start(lastPosition: lastPosition,
+                                       previewAt: preview,
+                                       record: record,
+                                       displayNumber: episode.displayNumber)
+            HGLog.i("续播", "第\(episode.displayNumber)集 本页\(Int(lastPosition))s"
+                    + " 推荐页\(preview.map { String(Int($0)) } ?? "-")"
+                    + " 记录\(record.map { "第\($0.episode)集\(Int($0.seconds))s" } ?? "无")"
+                    + " → \(Int(at))s")
             if at > 3 {
-                await p.seek(to: CMTime(seconds: at, preferredTimescale: 600))
+                // 新播放器还没 readyToPlay 时 seek 会被丢掉：等就绪再跳，落点不对重试
+                let landed = await PlayerSeek.to(at, in: p)
+                HGLog.i("续播", "第\(episode.displayNumber)集 seek \(landed ? "到位" : "失败")"
+                        + " \(String(format: "%.2f", p.currentTime().seconds))s")
             }
             // 申请全局播放权：进播放页时把推荐页底下那张卡片停掉，
             // 否则两个画面同时出声。
@@ -1080,7 +1103,10 @@ private struct ScrubBar: View {
             timeObs = p.addPeriodicTimeObserver(
                 forInterval: CMTime(seconds: 5, preferredTimescale: 600), queue: .main) { t in
                 let sec = CMTimeGetSeconds(t)
-                guard sec.isFinite, sec > 0 else { return }
+                // 刚起播时观察器可能先报 0：写进去会把「上次看到哪」冲掉
+                guard sec.isFinite, sec > 1 else { return }
+                // 续播还没跳到目标位置前也别往回写，否则下次真的从头开始
+                guard at <= 3 || sec + 2 >= at else { return }
                 WatchStore.shared.record(
                     seriesId: episode.seriesId.isEmpty ? series.id : episode.seriesId,
                     title: episode.seriesTitle.isEmpty ? series.title : episode.seriesTitle,

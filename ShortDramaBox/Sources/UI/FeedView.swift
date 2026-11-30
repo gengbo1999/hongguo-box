@@ -579,7 +579,7 @@ final class FeedModel: ObservableObject {
 private struct FeedCard: View {
     let item: FeedItem
     let isActive: Bool
-    var onPlay: () -> Void      // 点画面：接着上次进度播放
+    var onPlay: (Double?) -> Void   // 点画面：带着卡片当前秒数去续播
     var onDetail: () -> Void    // 右侧「选集」：进详情页
 
     @State private var player: AVPlayer?
@@ -587,6 +587,11 @@ private struct FeedCard: View {
     /// 预览播放的进度回写定时器。推荐页是自动起播的，
     /// 不记进度的话「看了 30 秒点进去」在播放页看来就是没看过，只能从头。
     @State private var clock: Any?
+    /// 起播前的续播 seek（teardown 要取消，别让旧任务把新播放器放起来）
+    @State private var seekTask: Task<Void, Never>?
+    @State private var seekToken = UUID()
+    /// 续播 seek 还没落地：这段时间别 play，否则画面会从第 0 秒闪一下
+    @State private var resuming = false
     /// 画面填充模式（0 自动 / 1 铺满 / 2 适应），与播放器页共用
     @AppStorage("video_fit_mode") private var fitMode = 0
 
@@ -626,7 +631,7 @@ private struct FeedCard: View {
             // 整屏可点：点画面任意处接着上次进度播放
             Color.clear
                 .contentShape(Rectangle())
-                .onTapGesture { onPlay() }
+                .onTapGesture { onPlay(Self.watchPosition(player)) }
 
             // 左上角：种类标签（新剧 / 爆剧）+ 清晰度角标
             VStack {
@@ -760,9 +765,22 @@ private struct FeedCard: View {
         return nil
     }
 
+    /// 点进去那一刻卡片播到哪了。不到 3 秒的、没起播的都算「没看过」。
+    static func watchPosition(_ p: AVPlayer?) -> Double? {
+        guard let seconds = p?.currentTime().seconds,
+              seconds.isFinite, seconds > ResumePoint.minimum else { return nil }
+        return seconds
+    }
+
     private func start() {
+        guard case .ready(let url) = item.status else { return }
+        // 同一个播放器（暂停/从播放页退回来）：接着放，不重建
+        if let p = player,
+           let cur = p.currentItem?.asset as? AVURLAsset, cur.url == url {
+            if isActive, !resuming { p.play() }
+            return
+        }
         syncPlayer()
-        player?.play()
     }
 
     private func syncPlayer() {
@@ -775,12 +793,7 @@ private struct FeedCard: View {
         p.automaticallyWaitsToMinimizeStalling = false
         // 预览也接着记录播：卡片画面和点进去后的播放页是同一秒，
         // 不会「预览从头、点开又跳走」。记录不属于这一集就不 seek（文件对不上）。
-        if let ep = item.episode,
-           let rec = WatchStore.shared.progress(seriesId: item.series.id),
-           rec.episode == ep.displayNumber, rec.seconds > 3 {
-            p.seek(to: CMTime(seconds: rec.seconds, preferredTimescale: 600),
-                   toleranceBefore: .zero, toleranceAfter: .zero)
-        }
+        let resume = resumePoint()
         player = p
         // 预览也是一次真正的观看：每 5 秒把位置写进观看记录。
         // 少了这一步，「在推荐页看了 30 秒 → 点画面进播放页」拿不到记录，
@@ -796,7 +809,34 @@ private struct FeedCard: View {
             forName: .AVPlayerItemDidPlayToEndTime, object: p.currentItem, queue: .main) { _ in
                 p.seek(to: .zero); p.play()
             }
-        if isActive { p.play() }
+        // 起播位置要等 seek 到位再放：先 play 再 seek，画面会先闪一下第 1 秒，
+        // 而 seek 还没落地时观察器写记录会把「上次看到哪」冲掉。
+        if let resume {
+            seekTask?.cancel()
+            let token = UUID()
+            seekToken = token
+            resuming = true
+            seekTask = Task { [weak p] in
+                guard let p else { return }
+                await PlayerSeek.to(resume, in: p)
+                resuming = false
+                guard !Task.isCancelled, seekToken == token, player === p, isActive else { return }
+                p.play()
+            }
+        } else if isActive {
+            p.play()
+        }
+    }
+
+    /// 卡片该从哪一秒开始预览：记录里是这一集就用记录，否则从头。
+    private func resumePoint() -> Double? {
+        guard let ep = item.episode,
+              let rec = WatchStore.shared.progress(seriesId: item.series.id),
+              rec.episode == ep.displayNumber else { return nil }
+        return ResumePoint.start(lastPosition: 0,
+                                 previewAt: nil,
+                                 record: rec,
+                                 displayNumber: ep.displayNumber)
     }
 
     /// 预览进度只往前走：同一部剧里只有「更靠后的集」或「同一集更靠后的秒数」才覆盖记录。
@@ -818,6 +858,7 @@ private struct FeedCard: View {
         // 拆播放器前把当前位置落一次：滑走/点开时不足 5 秒的那一段也不丢
         if let p = player { notePreview(p.currentTime().seconds) }
         if let c = clock { player?.removeTimeObserver(c); clock = nil }
+        seekTask?.cancel(); seekTask = nil; resuming = false
         player?.pause()
         PlaybackCenter.shared.release("feed:\(item.id)")
         if let e = ended { NotificationCenter.default.removeObserver(e); ended = nil }
@@ -832,6 +873,9 @@ private struct PlayTarget: Identifiable {
     let series: Series
     let episodes: [Episode]
     let start: Episode
+    /// 点画面那一刻卡片播到的秒数：播放页优先按它续播，
+    /// 不再只依赖观看记录（记录没落盘/被冲掉时也不会回到第 1 秒）。
+    let startAt: Double?
     var id: String { series.id }
 }
 
@@ -881,26 +925,29 @@ struct FeedView: View {
         // 关掉播放页后这一页自己会续上：onDisappear 把播放器拆了，
         // 回来 onAppear + isActive 会重新 start()。
         .fullScreenCover(item: $play) { t in
-            PlayerView(series: t.series, episodes: t.episodes, start: t.start)
+            PlayerView(series: t.series, episodes: t.episodes,
+                       start: t.start, startAt: t.startAt)
         }
     }
 
     /// 点画面：接着上次进度起播。集列表在解析时就顺手存下来了，
     /// 万一是还没解析完就抢点，这里补一次请求。
-    private func startPlay(_ i: Int) {
+    private func startPlay(_ i: Int, at previewAt: Double? = nil) {
         guard model.items.indices.contains(i) else { return }
         let it = model.items[i]
         if !it.episodes.isEmpty {
             let list = it.playlist.isEmpty ? it.episodes : it.playlist
             play = PlayTarget(series: it.series, episodes: list,
-                              start: startEpisode(for: it.series.id, in: list))
+                              start: startEpisode(for: it.series.id, in: list),
+                              startAt: previewAt)
             return
         }
         Task {
             guard let (s, eps) = try? await Catalog.detail(it.series.id), !eps.isEmpty else { return }
             let list = await MultiSeasonPlaylist.build(series: s, episodes: eps)
             play = PlayTarget(series: s, episodes: list,
-                              start: startEpisode(for: it.series.id, in: list))
+                              start: startEpisode(for: it.series.id, in: list),
+                              startAt: previewAt)
         }
     }
 
@@ -924,7 +971,7 @@ struct FeedView: View {
                     // 它照播不误 —— 于是和播放页两个声音叠在一起。
                     FeedCard(item: it,
                              isActive: i == index && active && play == nil && open == nil,
-                             onPlay: { startPlay(i) },
+                             onPlay: { previewAt in startPlay(i, at: previewAt) },
                              onDetail: { open = it })
                         .containerRelativeFrame([.horizontal, .vertical])
                         .id(i)
