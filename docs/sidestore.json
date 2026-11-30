@@ -14,11 +14,11 @@
       "screenshots": [],
       "versions": [
         {
-          "version": "1.0.57",
-          "date": "2026-11-29",
-          "localizedDescription": "推荐页看到一半点画面进去，接着同一集同一秒播；播放页不再是整块黑，改成封面模糊底，选集面板白底。",
+          "version": "1.0.58",
+          "date": "2026-11-30",
+          "localizedDescription": "fix: 推荐页点画面按卡片当前秒数续播，seek 等就绪再跳",
           "downloadURL": "https://github.com/gengbo1999/hongguo-box/releases/latest/download/ShortDramaBox-unsigned.ipa",
-          "size": 1164269,
+          "size": 1170086,
           "minOSVersion": "17.0"
         }
       ]
