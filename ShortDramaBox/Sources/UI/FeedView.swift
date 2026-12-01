@@ -267,6 +267,9 @@ final class FeedModel: ObservableObject {
 
     private var inFlight: Set<String> = []
     private var tasks: [String: Task<Void, Never>] = [:]
+    /// 预览起不来时的自动重试次数与延迟任务（按剧 id 记）。
+    private var retries: [String: Int] = [:]
+    private var retryTasks: [String: Task<Void, Never>] = [:]
     private var paused = false
     private var currentIndex = 0
     private let prefetchAhead = 1
@@ -359,6 +362,43 @@ final class FeedModel: ObservableObject {
         }
     }
 
+    /// 画面真的动起来了：把这一页的失败计数清掉，下次坏了还有完整的三次机会。
+    func clearFailures(_ index: Int) {
+        guard items.indices.contains(index) else { return }
+        let id = items[index].series.id
+        retries[id] = nil
+        retryTasks[id]?.cancel()
+        retryTasks[id] = nil
+    }
+
+    /// 这一页的预览反复起不来（解码失败/文件坏了）：丢掉这一集的成品缓存，
+    /// 打回待办重新解析，让卡片自己再试一次，而不是停在那儿等用户点进去。
+    func retry(_ index: Int) {
+        guard items.indices.contains(index) else { return }
+        // 看门狗发现解码失败就会调这里。同一个坏片源重下多少次都一样，所以
+        // 记次数、封顶 3 次，之后老实显示「起不来」让用户上滑，而不是每 2 秒
+        // 重下一遍、把电量和流量都烧掉。
+        let id = items[index].series.id
+        let tries = retries[id, default: 0]
+        guard tries < 3 else {
+            items[index].status = .failed("这一页暂时播不出来，上滑看别的")
+            return
+        }
+        retries[id] = tries + 1
+        if let ep = items[index].episode, let t = items[index].track {
+            MediaStore.invalidate(vid: ep.vid, definition: t.definition)
+            if let r = MediaStore.rendition(for: t) {
+                Transcoder.invalidate(
+                    source: MediaStore.cachedPath(vid: ep.vid, definition: t.definition),
+                    rendition: r)
+            }
+        }
+        HGLog.w("推荐", "第 \(index + 1) 页预览起不来，重新解析")
+        items[index].status = .pending
+        items[index].track = nil
+        prepareOne(index)
+    }
+
     /// 再抽一批（去重后追加）。抽样/解码在后台线程，不占主线程。
     private func appendSample() {
         guard !appending else { return }
@@ -394,6 +434,8 @@ final class FeedModel: ObservableObject {
         paused = true
         for (_, t) in tasks { t.cancel() }
         tasks.removeAll()
+        for (_, t) in retryTasks { t.cancel() }
+        retryTasks.removeAll()
         inFlight.removeAll()
         for i in items.indices {
             switch items[i].status {
@@ -409,6 +451,26 @@ final class FeedModel: ObservableObject {
     func resume() {
         paused = false
         prepare(currentIndex)
+    }
+
+    /// 自动重试：预览一直起不来（取流超时 / 下载失败 / 解码失败）时，
+    /// 隔一会儿自己再来一次，最多 3 次 —— 用户不该为了看一页推荐去点屏幕。
+    func scheduleRetry(_ index: Int) {
+        guard items.indices.contains(index), !paused else { return }
+        let id = items[index].series.id
+        let n = retries[id, default: 0]
+        guard n < 3 else { return }
+        retries[id] = n + 1
+        retryTasks[id]?.cancel()
+        let delay = [2.5, 6.0, 12.0][min(n, 2)]
+        retryTasks[id] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self, !self.paused else { return }
+            guard self.items.indices.contains(index), self.items[index].series.id == id else { return }
+            guard case .failed = self.items[index].status else { return }
+            HGLog.i("推荐", "第 \(index + 1) 页预览起不来，\(Int(delay))s 后自动重试（第 \(n + 1) 次）")
+            self.retry(index)
+        }
     }
 
     /// 从播放器回来后重新解析这一页，让它接着新进度播
@@ -484,10 +546,15 @@ final class FeedModel: ObservableObject {
         HGLog.i("推荐", "\(series.title) 共 \(eps.count) 集")
 
         // 取流：全部档位都要，播不了的留给本机转码
-        let tracks = await PlayerAPI.allTracks(for: ep.vid)
+        let tracks = await PlayerAPI.previewTracks(for: ep.vid)
         guard !Task.isCancelled else { return }
+        // 顺手放进取流缓存：用户点画面进播放页时直接用这份，不用再等一遍兜底链。
+        // 「点进去才播、但要转好几秒」有一半是这里省的。
+        if !tracks.isEmpty { TrackCache.shared.put(ep.vid, tracks) }
         guard let best = Self.pick(tracks) else {
-            setStatus(i, .failed("无可用清晰度")); return
+            setStatus(i, .failed("无可用清晰度"))
+            scheduleRetry(i)
+            return
         }
         guard isCurrent(i, series.id) else { return }
         items[i].track = best
@@ -515,6 +582,7 @@ final class FeedModel: ObservableObject {
             guard items.indices.contains(i) else { return }
             // 取消不是错误：留成 .pending 等下次重来；真失败才报错。
             setStatus(i, (Task.isCancelled || paused) ? .pending : .failed("加载失败"))
+            scheduleRetry(i)
         }
     }
 
@@ -581,6 +649,9 @@ private struct FeedCard: View {
     let isActive: Bool
     var onPlay: (Double?) -> Void   // 点画面：带着卡片当前秒数去续播
     var onDetail: () -> Void    // 右侧「选集」：进详情页
+    var onRetry: () -> Void
+    /// 画面真的在动了：这时候才把「解码失败次数」清零
+    var onPlaying: () -> Void     // 预览自己救不回来：请推荐流重新解析这一页
 
     @State private var player: AVPlayer?
     @State private var ended: NSObjectProtocol?
@@ -592,6 +663,16 @@ private struct FeedCard: View {
     @State private var seekToken = UUID()
     /// 续播 seek 还没落地：这段时间别 play，否则画面会从第 0 秒闪一下
     @State private var resuming = false
+    /// 预览的看门狗。推荐页是常驻画面，播放页有 12 秒 watchdog，
+    /// 这一页没有 —— 卡住了也没人去救，表现就是「画面停住，点进去才动」。
+    @State private var healthTask: Task<Void, Never>?
+    /// 重建次数：重建两次还不动就交给推荐流重新解析这一页
+    @State private var rebuilds = 0
+    /// 重建时要接上的位置
+    @State private var resumeOverride: Double?
+    /// 卡片此刻是否在台上。Task 里不能直接用 isActive：那是创建 Task 那一刻
+    /// 的副本，卡片滑走了它还是 true，回到台上时它又还是 false。
+    @State private var activeNow = false
     /// 画面填充模式（0 自动 / 1 铺满 / 2 适应），与播放器页共用
     @AppStorage("video_fit_mode") private var fitMode = 0
 
@@ -708,7 +789,13 @@ private struct FeedCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .onChange(of: isActive) { active in
-            if active { start() } else { player?.pause() }
+            activeNow = active
+            if active {
+                start()
+            } else {
+                player?.pause()
+                healthTask?.cancel(); healthTask = nil
+            }
         }
         // 片源就绪后自动起播。
         // 原来挂在 .onChange(of: item.status) 上：下载过程中每报一次进度 status
@@ -716,11 +803,29 @@ private struct FeedCard: View {
         // 会被漏掉 —— 表现就是「进度条满了不动，上滑下滑才开播」。
         // 改成按「就绪地址」触发：地址一变这里必定跑一次，不依赖差分。
         .task(id: readyURL) {
+            activeNow = isActive
             guard readyURL != nil else { return }
+            // 换了片源（换清晰度/重新解密）：重建次数和临时位置从头算
+            rebuilds = 0
+            resumeOverride = nil
             if isActive { start() }
         }
-        .onAppear { if isActive { start() } }
-        .onDisappear { teardown() }
+        .onAppear {
+            activeNow = isActive
+            if isActive { start() }
+        }
+        .onDisappear {
+            activeNow = false
+            healthTask?.cancel(); healthTask = nil
+            teardown()
+        }
+        // 从后台切回来：AVPlayer 的 play() 常被系统丢掉，预览就停在那一帧不动。
+        // 这里不等 3 秒看门狗，直接补一次。
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            guard activeNow else { return }
+            HGLog.i("推荐", "回到前台，确保预览还在播")
+            if let p = player { ensurePlaying(p) } else { start() }
+        }
     }
 
     /// 左上角的种类标签：新剧 / 爆剧。每张卡片都挂，比例一眼能看出来。
@@ -777,10 +882,15 @@ private struct FeedCard: View {
         // 同一个播放器（暂停/从播放页退回来）：接着放，不重建
         if let p = player,
            let cur = p.currentItem?.asset as? AVURLAsset, cur.url == url {
-            if isActive, !resuming { p.play() }
+            // 从播放页退回来时播放权还在播放页手里：这里要回来，
+            // 否则下一次有人申请播放权，停的就是这张卡片（画面冻在那一帧）。
+            PlaybackCenter.shared.claim("feed:\(item.id)") { [weak p] in p?.pause() }
+            if activeNow, !resuming { ensurePlaying(p) }
+            watchHealth()
             return
         }
         syncPlayer()
+        watchHealth()
     }
 
     private func syncPlayer() {
@@ -788,6 +898,7 @@ private struct FeedCard: View {
         if let cur = player?.currentItem?.asset as? AVURLAsset, cur.url == url { return }
         teardown()
         let p = AVPlayer(url: url)
+        HGLog.i("推荐", "预览建播放器 codec=\(item.track?.codec ?? "-") 档位=\(item.track?.definition ?? "-") 文件=\(url.lastPathComponent)")
         // 同播放页：限住前向缓冲，推荐页常驻的播放器不要越读越多
         p.currentItem?.preferredForwardBufferDuration = 6
         p.automaticallyWaitsToMinimizeStalling = false
@@ -817,32 +928,116 @@ private struct FeedCard: View {
             seekToken = token
             resuming = true
             seekTask = Task { [weak p] in
+                // 不管走哪条分支都得把 resuming 放开放，否则这张卡片永远停在
+                // 「正在续播」，start() 也不敢 play —— 就是「画面卡住不动」。
+                defer { if seekToken == token { resuming = false } }
                 guard let p else { return }
                 await PlayerSeek.to(resume, in: p)
-                resuming = false
-                guard !Task.isCancelled, seekToken == token, player === p, isActive else { return }
-                p.play()
+                guard !Task.isCancelled, seekToken == token, player === p, activeNow else { return }
+                ensurePlaying(p)
             }
-        } else if isActive {
+        } else if activeNow {
+            ensurePlaying(p)
+        }
+    }
+
+    /// 起播。AVPlayer 刚 seek 完、或 App 从后台回来时，play() 偶尔不生效
+    /// （timeControlStatus 还是 paused），画面就停在当前帧等人点。
+    /// 半秒后回读一次，没动就再叫一次；还不行交给 watchHealth 重建。
+    private func ensurePlaying(_ p: AVPlayer) {
+        p.play()
+        Task { [weak p] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard let p, player === p, activeNow, !resuming else { return }
+            guard p.timeControlStatus != .playing else { return }
+            HGLog.w("推荐", "预览 play() 没生效（状态 \(p.timeControlStatus.rawValue)），再叫一次")
             p.play()
         }
     }
 
+    /// 预览看门狗：位置 3 秒不动就重叫 play，再 3 秒不动就重建播放器。
+    /// 只在卡片在台上时盯，切走/进播放页会取消（那时卡住是正常的）。
+    private func watchHealth() {
+        healthTask?.cancel()
+        guard activeNow, let p = player else { return }
+        let token = seekToken
+        healthTask = Task { [weak p] in
+            var last = p?.currentTime().seconds ?? 0
+            var stuck = 0
+            for _ in 0..<10 {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled, let p, player === p, activeNow, seekToken == token else { return }
+                // 还在等续播 seek：这时的 0 秒是正常的
+                if resuming { continue }
+                if p.currentItem?.status == .failed {
+                    let err = p.currentItem?.error.map { "\(($0 as NSError).domain)#\(($0 as NSError).code) \($0.localizedDescription)" } ?? "nil"
+                    // 文件本身解不出来（盒子结构完好、样本数据坏），用同一个 URL
+                    // 重建播放器只会再失败一次 —— 丢掉这份缓存重新取流。
+                    HGLog.w("推荐", "预览片源解码失败（\(err)），丢掉缓存重新取流")
+                    healthTask?.cancel(); healthTask = nil
+                    onRetry()
+                    return
+                }
+                let t = p.currentTime().seconds
+                if t.isFinite, abs(t - last) > 0.3 {
+                    last = t
+                    stuck = 0
+                    continue
+                }
+                stuck += 1
+                if stuck == 1 {
+                    HGLog.w("推荐", "预览画面 3 秒没动（\(t.isFinite ? Int(t) : -1)s），重叫 play")
+                    p.play()
+                } else {
+                    HGLog.w("推荐", "预览还是不动，重建播放器")
+                    rebuildPreview()
+                    return
+                }
+            }
+        }
+    }
+
+    /// 预览自己救不回来：记住当前位置拆掉重建一次；两次都不行就请推荐流
+    /// 重新解析这一页（重新下载/转码），而不是让用户对着停住的画面干等。
+    private func rebuildPreview() {
+        guard rebuilds < 2 else {
+            HGLog.w("推荐", "预览重建两次仍然不动，交给推荐流重来")
+            onRetry()
+            return
+        }
+        rebuilds += 1
+        if let p = player {
+            let t = p.currentTime().seconds
+            if t.isFinite, t > 1 { resumeOverride = t }
+        }
+        teardown()
+        syncPlayer()
+        watchHealth()
+    }
+
     /// 卡片该从哪一秒开始预览：记录里是这一集就用记录，否则从头。
     private func resumePoint() -> Double? {
-        guard let ep = item.episode,
-              let rec = WatchStore.shared.progress(seriesId: item.series.id),
-              rec.episode == ep.displayNumber else { return nil }
-        return ResumePoint.start(lastPosition: 0,
-                                 previewAt: nil,
-                                 record: rec,
-                                 displayNumber: ep.displayNumber)
+        // 重建播放器时接着卡住前的画面位置（比记录准，记录一秒才写一次）
+        let override = resumeOverride
+        guard let ep = item.episode else { return override }
+        let rec = WatchStore.shared.progress(seriesId: item.series.id)
+        let fromRecord = rec?.episode == ep.displayNumber
+            ? ResumePoint.start(lastPosition: 0, previewAt: nil, record: rec,
+                                displayNumber: ep.displayNumber)
+            : nil
+        if let override, override.isFinite, override > ResumePoint.minimum {
+            return max(override, fromRecord ?? 0)
+        }
+        return fromRecord
     }
 
     /// 预览进度只往前走：同一部剧里只有「更靠后的集」或「同一集更靠后的秒数」才覆盖记录。
     /// 否则用户看完第 9 集，推荐流又把第 1 集预览了 10 秒，记录就被冲回第 1 集。
     private func notePreview(_ seconds: Double) {
         guard let ep = item.episode, seconds.isFinite, seconds > 1 else { return }
+        // 播放位置真的往前走了，才算这一页活过来：这时才清零失败计数。
+        // 不能放在「文件就绪」那一刻清 —— 文件就绪但解码失败正是这个 bug。
+        onPlaying()
         if let old = WatchStore.shared.progress(seriesId: item.series.id) {
             if old.episode > ep.displayNumber { return }
             if old.episode == ep.displayNumber, old.seconds >= seconds { return }
@@ -859,6 +1054,7 @@ private struct FeedCard: View {
         if let p = player { notePreview(p.currentTime().seconds) }
         if let c = clock { player?.removeTimeObserver(c); clock = nil }
         seekTask?.cancel(); seekTask = nil; resuming = false
+        healthTask?.cancel(); healthTask = nil
         player?.pause()
         PlaybackCenter.shared.release("feed:\(item.id)")
         if let e = ended { NotificationCenter.default.removeObserver(e); ended = nil }
@@ -935,6 +1131,7 @@ struct FeedView: View {
     private func startPlay(_ i: Int, at previewAt: Double? = nil) {
         guard model.items.indices.contains(i) else { return }
         let it = model.items[i]
+        HGLog.i("推荐", "点画面 → 打开播放页 第\(i + 1) 页 卡片=\(previewAt.map { String(format: "%.1f", $0) } ?? "nil")s 集数=\(it.episodes.count) 播放列表=\(it.playlist.count)")
         if !it.episodes.isEmpty {
             let list = it.playlist.isEmpty ? it.episodes : it.playlist
             play = PlayTarget(series: it.series, episodes: list,
@@ -972,7 +1169,9 @@ struct FeedView: View {
                     FeedCard(item: it,
                              isActive: i == index && active && play == nil && open == nil,
                              onPlay: { previewAt in startPlay(i, at: previewAt) },
-                             onDetail: { open = it })
+                             onDetail: { open = it },
+                             onRetry: { model.retry(i) },
+                             onPlaying: { model.clearFailures(i) })
                         .containerRelativeFrame([.horizontal, .vertical])
                         .id(i)
                 }

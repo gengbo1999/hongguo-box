@@ -511,13 +511,49 @@ enum PlayerAPI {
         sorted(await fetchAllTracks(for: vid))
     }
 
+    /// 推荐页预览专用：卡片等不起二十几秒的兜底链。
+    ///
+    /// 播放页可以慢慢等（用户已经点进去了，有明确的加载态），卡片不一样 ——
+    /// 一直转圈就是用户说的「推荐页画面卡住不播放」。所以预览这条路上给个硬上限，
+    /// 到点先放弃，交给 FeedModel 的自动重试。
+    static func previewTracks(for vid: String) async -> [VideoTrack] {
+        sorted(await resolveWithinBudget(vid))
+    }
+
+    /// 取流总预算。兜底链一条比一条慢（网关 12s 超时 + 再试一次 + 三个 profile 的
+    /// 批量与单条），没有上限时卡片就会一直停在「加载中」——用户看到的就是
+    /// 「推荐页画面卡住不播放，点进去才播」。到点先放弃，让上层重试。
+    static let resolveBudget: TimeInterval = 9
+
+    /// 给 `fetchAllTracks` 套硬超时：到点取消并返回空。
+    private static func resolveWithinBudget(_ vid: String) async -> [VideoTrack] {
+        let budget = resolveBudget
+        return await withTaskGroup(of: [VideoTrack]?.self) { group in
+            group.addTask { await fetchAllTracks(for: vid) }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(budget * 1_000_000_000))
+                return nil
+            }
+            defer { group.cancelAll() }
+            guard let first = await group.next() else { return [] }
+            if let got = first { return got }
+            HGLog.w("取流", "\(vid) 取流超过 \(Int(budget))s 还没出档位，先放弃这一轮")
+            return []
+        }
+    }
+
     /// 原始取流：网关 → 批量 → 单条 → 公网明文，保留所有档位。
     private static func fetchAllTracks(for vid: String) async -> [VideoTrack] {
+        let started = Date()
+        func since() -> String { String(format: "%.1fs", Date().timeIntervalSince(started)) }
         var reasons: [String] = []
         // 0) 抖音来源：服务端 `/api/tracks?dy=1` 已缓存该集时直接给直链；
         //    非抖音 vid 会立刻返回 ok:false，不额外打红果上游。
         let dy = await serverTracks(vid, dy: true)
-        if !dy.isEmpty { return sorted(dy) }
+        if !dy.isEmpty {
+            HGLog.i("取流", "\(vid) 抖音缓存 \(since()) 档位\(dy.count)")
+            return sorted(dy)
+        }
         // 1) 服务端签名网关（当前唯一能稳定拿 1080p 的路径）
         var remote = await remoteTracks(vid)
         if remote.isEmpty {
@@ -526,13 +562,19 @@ enum PlayerAPI {
             try? await Task.sleep(nanoseconds: 800_000_000)
             remote = await remoteTracks(vid)
         }
-        if !remote.isEmpty { return sorted(remote) }
+        if !remote.isEmpty {
+            HGLog.i("取流", "\(vid) 网关 \(since()) 档位\(remote.count)")
+            return sorted(remote)
+        }
         reasons.append("网关无档位")
         // 1) 批量接口（本地直连；2026-10 起匿名请求多半返回空体）
         for p in profiles {
             switch await multiAttempt(p, vid: vid) {
             case .success(let t):
-                if !t.isEmpty { return sorted(t) }
+                if !t.isEmpty {
+                    HGLog.i("取流", "\(vid) 批量 \(since()) 档位\(t.count)")
+                    return sorted(t)
+                }
                 reasons.append("批量空档位")
             case .failure(let e):
                 reasons.append("批量" + e.why)
@@ -542,14 +584,21 @@ enum PlayerAPI {
         for p in profiles {
             switch await attempt(p, vid: vid) {
             case .success(let t):
-                if !t.isEmpty { return sorted(t) }
+                if !t.isEmpty {
+                    HGLog.i("取流", "\(vid) 单条 \(since()) 档位\(t.count)")
+                    return sorted(t)
+                }
                 reasons.append("空档位")
             case .failure(let e):
                 reasons.append(e.why)
             }
         }
         let why = "高清接口无档位(\(reasonSummary(reasons)))"
-        if let f = await publicBest(vid, note: why) { return [f] }
+        if let f = await publicBest(vid, note: why) {
+            HGLog.i("取流", "\(vid) 公网明文 \(since())")
+            return [f]
+        }
+        HGLog.w("取流", "\(vid) 没有档位 \(since()) 原因: \(reasonSummary(reasons))")
         return []
     }
 

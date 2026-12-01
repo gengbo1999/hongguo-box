@@ -296,7 +296,12 @@ enum MediaStore {
         let out = cachedPath(vid: vid, definition: track.definition)
         do {
             let stats = decryptAV(staged.path, keyHex: key, outPath: dec.path)
-            guard let v = stats["vide"], v.0 > 0 else { throw ApiError.noData }
+            let vok = stats["vide"]?.0 ?? 0
+            let vtot = stats["vide"]?.1 ?? 0
+            // 这一行是「解不出来」的第一诊断证据：样本可用率低就是解密/样本表错了，
+            // 全部可用还黑屏就说明问题在封装或编码本身。
+            HGLog.i("媒体", "解密 vid=\(vid) \(track.definition) 样本 \(vok)/\(vtot)，跳过 \(stats["skipped"]?.0 ?? 0)")
+            guard vok > 0 else { throw ApiError.noData }
             progress(0.97)
             // 先写到 .part，校验通过再原子换名。
             // 原来是 `_ = stripCENC(dec.path, outPath: out.path)`：直接写成品路径，

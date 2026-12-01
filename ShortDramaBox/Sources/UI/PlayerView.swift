@@ -602,6 +602,14 @@ private struct EpisodePage: View {
     @State private var watchdog: Task<Void, Never>?
     /// 这一集已经自动重试过一次；再失败就摆按钮让用户点
     @State private var autoRetried = false
+    /// 这一集试过、解不出来的档位。换档重试靠它，不能在同一档上死循环。
+    @State private var failedDefinitions: Set<String> = []
+    /// 当前正在播的档位，失败时记进 failedDefinitions
+    @State private var currentDefinition: String?
+    /// 上一次 start 用的是哪一集：换集才清失败记录，同一集重来不清
+    @State private var startVid = ""
+    /// 这次进播放页已经换过几档；超过 3 档就停，别一直换下去
+    @State private var downgrades = 0
     @State private var retrying = false
     /// 本页上次播到的位置。滑走时 onDisappear 会把播放器拆掉，
     /// 靠它回来才能接上，而不是退回几秒或者从头开始。
@@ -815,9 +823,14 @@ private struct EpisodePage: View {
         player?.pause()
         player = nil
         ready = false
-        if !autoRetried {
+        if let d = currentDefinition { failedDefinitions.insert(d) }
+        currentDefinition = nil
+        let rest = tracks.filter { !failedDefinitions.contains($0.definition) }
+        HGLog.w("播放", "第 \(episode.index) 集播不出来（\(why)），失败档位 \(failedDefinitions.sorted().joined(separator: ","))，还剩 \(rest.count) 档")
+        if !autoRetried, !rest.isEmpty, downgrades < 3 {
             autoRetried = true
-            status = "这一集解码失败，正在重新加载…（\(why)）"
+            downgrades += 1
+            status = "这一档解不出来，换一档重试…"
             Task { await reload() }
         } else {
             failed = true
@@ -1011,7 +1024,15 @@ private struct ScrubBar: View {
         let gen = loadGen &+ 1
         loadGen = gen
         started = true
-        autoRetried = false
+        // 换集才清「试过的档位」和自动重试标记。同一集重来（reload）必须保留，
+        // 否则 playbackFailed 里「只自动重试一轮」的判断形同虚设 —— 坏文件会
+        // 每 1.2 秒重下一次，永远停不下来。
+        if startVid != episode.vid {
+            autoRetried = false
+            failedDefinitions.removeAll()
+            downgrades = 0
+            startVid = episode.vid
+        }
         failed = false
         ready = false; progress = 0; status = "获取播放地址…"
         duration = 0; position = 0; scrubbing = false
@@ -1036,10 +1057,13 @@ private struct ScrubBar: View {
             }
             guard gen == loadGen else { return }
             onTracks(tracks)
-            guard let best = PlayerAPI.pick(tracks, force: forceQuality) else {
+            // 某一档解不出来就跳过它，换剩下的最高档；全试过才认输。
+            let usable = tracks.filter { !failedDefinitions.contains($0.definition) }
+            guard let best = PlayerAPI.pick(usable.isEmpty ? tracks : usable, force: forceQuality) else {
                 status = "无可用档位"; failed = true; return
             }
             HGLog.i("播放", "第 \(episode.index) 集 选中 \(best.definition)（候选 \(tracks.count) 档，" + (PlayerAPI.needsTranscode(best) ? "需本机转码" : "可直接播") + "）")
+            currentDefinition = best.definition
             onQuality(best.definition)
             // 接口给的尺寸：横屏片源靠它避开「被截一条铺满屏幕」
             videoSize = CGSize(width: best.width, height: best.height)
