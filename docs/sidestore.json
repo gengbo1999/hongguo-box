@@ -16,7 +16,7 @@
         {
           "version": "1.0.59",
           "date": "2026-12-01",
-          "localizedDescription": "fix: 卡片重新回到台上时给预览一次新的重试机会",
+          "localizedDescription": "推荐页的预览不会再卡在「正在准备片源」了：取流加了 9 秒上限，起不来会自己重试三次，还是不动就老实告诉你换一部；播放页碰到解不出来的清晰度，会自动降一档重试，不再反复重下同一集。另外点进播放页会沿用推荐页已经取到的片源，起播更快。",
           "downloadURL": "https://github.com/gengbo1999/hongguo-box/releases/latest/download/ShortDramaBox-unsigned.ipa",
           "size": 1194551,
           "minOSVersion": "17.0"
