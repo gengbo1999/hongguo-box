@@ -649,9 +649,11 @@ private struct FeedCard: View {
     let isActive: Bool
     var onPlay: (Double?) -> Void   // 点画面：带着卡片当前秒数去续播
     var onDetail: () -> Void    // 右侧「选集」：进详情页
-    var onRetry: () -> Void
+    var onRetry: () -> Void     // 预览自己救不回来：请推荐流重新解析这一页
     /// 画面真的在动了：这时候才把「解码失败次数」清零
-    var onPlaying: () -> Void     // 预览自己救不回来：请推荐流重新解析这一页
+    var onPlaying: () -> Void
+    /// 卡片重新回到台上：上一次已经放弃重试的话，给一次新的机会
+    var onActivate: () -> Void
 
     @State private var player: AVPlayer?
     @State private var ended: NSObjectProtocol?
@@ -791,6 +793,7 @@ private struct FeedCard: View {
         .onChange(of: isActive) { active in
             activeNow = active
             if active {
+                onActivate()
                 start()
             } else {
                 player?.pause()
@@ -1171,7 +1174,8 @@ struct FeedView: View {
                              onPlay: { previewAt in startPlay(i, at: previewAt) },
                              onDetail: { open = it },
                              onRetry: { model.retry(i) },
-                             onPlaying: { model.clearFailures(i) })
+                             onPlaying: { model.clearFailures(i) },
+                             onActivate: { model.clearFailures(i) })
                         .containerRelativeFrame([.horizontal, .vertical])
                         .id(i)
                 }
