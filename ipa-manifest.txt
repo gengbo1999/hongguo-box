@@ -1,29 +1,29 @@
-构建 #113  2026-12-01T10:00:18Z
-commit: c30b56e67a06e34ac720998b259227d0290e1e8e
-IPA 字节数: 1194551
+构建 #116  2026-12-03T03:18:50Z
+commit: a7761c3f1e99acfe28544322fe1ce2018b8ca4ea
+IPA 字节数: 1202127
 --- IPA 内容 ---
 Archive:  ShortDramaBox-unsigned.ipa
   Length      Date    Time    Name
 ---------  ---------- -----   ----
-        0  12-01-2026 10:00   Payload/
-        0  12-01-2026 10:00   Payload/ShortDramaBox.app/
-     5121  12-01-2026 10:00   Payload/ShortDramaBox.app/AppIcon60x60@2x.png
-   362063  12-01-2026 10:00   Payload/ShortDramaBox.app/Assets.car
-     6753  12-01-2026 10:00   Payload/ShortDramaBox.app/AppIcon76x76@2x~ipad.png
-     1259  12-01-2026 10:00   Payload/ShortDramaBox.app/Info.plist
-        8  12-01-2026 10:00   Payload/ShortDramaBox.app/PkgInfo
-  3456208  12-01-2026 10:00   Payload/ShortDramaBox.app/ShortDramaBox
+        0  12-03-2026 03:18   Payload/
+        0  12-03-2026 03:18   Payload/ShortDramaBox.app/
+     5121  12-03-2026 03:18   Payload/ShortDramaBox.app/AppIcon60x60@2x.png
+   362063  12-03-2026 03:18   Payload/ShortDramaBox.app/Assets.car
+     6753  12-03-2026 03:18   Payload/ShortDramaBox.app/AppIcon76x76@2x~ipad.png
+     1259  12-03-2026 03:18   Payload/ShortDramaBox.app/Info.plist
+        8  12-03-2026 03:18   Payload/ShortDramaBox.app/PkgInfo
+  3476816  12-03-2026 03:18   Payload/ShortDramaBox.app/ShortDramaBox
 ---------                     -------
-  3831412                     8 files
+  3852020                     8 files
 app: /tmp/ck/Payload/ShortDramaBox.app
 --- Info.plist ---
 com.duanju.box
 短剧盒子
-1.0.59
+1.0.61
 17.0
 --- 可执行文件 ---
--rwxr-xr-x  1 runner  wheel  3456208 Dec  1 10:00 /tmp/ck/Payload/ShortDramaBox.app/ShortDramaBox
+-rwxr-xr-x  1 runner  wheel  3476816 Dec  3 03:18 /tmp/ck/Payload/ShortDramaBox.app/ShortDramaBox
 /tmp/ck/Payload/ShortDramaBox.app/ShortDramaBox: Mach-O 64-bit executable arm64
 Non-fat file: /tmp/ck/Payload/ShortDramaBox.app/ShortDramaBox is architecture: arm64
 --- SHA256 ---
-9e7d66ccd587f1a6709b9ef15e0c176c88b13b186112710cfd0a840aee763423  ShortDramaBox-unsigned.ipa
+d796acca374ae9b8531f0d0e6d8723535e59ba353f535f7e7e08a23f0bb7bdbb  ShortDramaBox-unsigned.ipa
