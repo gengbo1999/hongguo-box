@@ -592,6 +592,9 @@ def _metasec_video_model(vid):
     return payload
 
 
+_V5_FAIL = {}
+
+
 def _v5_module():
     from . import v5  # noqa: PLC0415 - 延迟导入，缺二进制也不影响其它路径
     return v5
@@ -605,9 +608,12 @@ def _v5_video_model(vid):
     """
     key = "v5:" + _meta_key(vid)
     now = time.time()
-    failed = _meta_fail(vid)
-    if failed:
-        raise UpstreamError("metasec_cached_fail", failed)
+    # 失败记忆单独存：metasec 的历史失败不能连坐 v5（反过来也一样）
+    hitfail = _V5_FAIL.get(vid)
+    if hitfail and now - hitfail[0] < _META_FAIL_TTL:
+        raise UpstreamError("v5_cached_fail", hitfail[1])
+    if hitfail:
+        _V5_FAIL.pop(vid, None)
     hit = _META_CACHE.get(key)
     if hit and now - hit[0] < _META_TTL:
         return hit[1]
@@ -615,7 +621,9 @@ def _v5_video_model(vid):
         payload = _v5_module().video_model(vid)
     except Exception as e:  # noqa: BLE001 - 统一成 UpstreamError 交给上层回退
         code = getattr(e, "code", type(e).__name__)
-        if code == "empty_body":
+        if code in ("empty_body", "v5_cached_fail"):
+            # 空正文说明这集当下确实没有片源，记 60s 免得反复注册设备
+            _V5_FAIL[vid] = (time.time(), code)
             raise UpstreamError(code, "v5: empty body") from None
         raise UpstreamError(code, f"v5: {e}") from e
     _META_CACHE[key] = (now, payload)
