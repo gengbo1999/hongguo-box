@@ -1044,24 +1044,6 @@ class Handler(BaseHTTPRequestHandler):
                                         "detail": (e.detail or "")[:200]})
             return self._send(200, {"ok": True, **req})
 
-        if p == "/api/playback/parse":
-            body = self._json_body()
-            if not isinstance(body, dict):
-                return self._send(400, {"ok": False, "error": "bad_body"})
-            vid = str(body.get("vid") or "")
-            raw = body.get("raw")
-            if not isinstance(raw, dict):
-                return self._send(400, {"ok": False, "error": "bad_raw"})
-            tracks = upstream.parse_tracks(raw)
-            clear = [t for t in tracks if _decryptable_track(t)]
-            best = upstream.pick_best(clear)
-            if tracks and not clear:
-                return self._send(200, {"ok": False, "error": "encrypted",
-                                        "best": None, "tracks": []})
-            return self._send(200, {"ok": bool(best), "best": best,
-                                    "tracks": clear,
-                                    "diag": {"notes": [f"client-fetch vid={vid} n={len(clear)}"]}})
-
         # ---- 目录层: 客户端原本读内置 index.bin.z, 现在全部走这里
         if p == "/api/tags":
             lim = _clamp_int(qs.get("limit"), catalog.TAG_BUCKETS_MAX,
@@ -1271,6 +1253,23 @@ class Handler(BaseHTTPRequestHandler):
 
         if p == "/resolve":
             return self._resolve(body)
+
+        if p == "/api/playback/parse":
+            if not isinstance(body, dict):
+                return self._send(400, {"ok": False, "error": "bad_body"})
+            vid = str(body.get("vid") or "")
+            raw = body.get("raw")
+            if not isinstance(raw, dict):
+                return self._send(400, {"ok": False, "error": "bad_raw"})
+            tracks = upstream.parse_tracks(raw)
+            clear = [t for t in tracks if _decryptable_track(t)]
+            best = upstream.pick_best(clear)
+            if tracks and not clear:
+                return self._send(200, {"ok": False, "error": "encrypted",
+                                        "best": None, "tracks": []})
+            return self._send(200, {"ok": bool(best), "best": best,
+                                    "tracks": clear,
+                                    "diag": {"notes": [f"client-fetch vid={vid} n={len(clear)}"]}})
 
         if p == "/api/refresh":
             if ADMIN_TOKEN and body.get("token") != ADMIN_TOKEN:
