@@ -12,6 +12,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -23,8 +24,9 @@ import (
 )
 
 const (
+	// 2026-12-03 上游口径：批量入口迁到 preload/v1（gzip 请求体 + field21=369 + 零 flags）。
 	v5PlayerURL  = "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/player/v1/"
-	v5PreloadURL = "https://reading.snssdk.com/novel/player/multi_video_model/preload/v1"
+	v5PreloadURL = "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/preload/v1"
 )
 
 func v5Body(vid string) []byte {
@@ -33,18 +35,29 @@ func v5Body(vid string) []byte {
 
 // v5Signed 只做签名不发送：返回完整 URL、请求头、payload。
 func v5Signed(base, dev, iid, vid string) (string, map[string]string, []byte, error) {
-	q := baseQuery("74532")
+	q := baseQuery("74732")
 	q.Set("device_id", dev)
 	q.Set("iid", iid)
 	q.Set("cdid", uuid())
-	payload := v5Body(vid)
+	raw := v5Body(vid)
+	// 请求体先 gzip 再签名：上游校验的是压缩后的字节摘要。
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(raw); err != nil {
+		return "", nil, nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return "", nil, nil, err
+	}
+	payload := buf.Bytes()
 	full, hdr, err := hongguoV5Sign(base, q, payload, time.Now())
 	if err != nil {
 		return "", nil, nil, err
 	}
 	headers := map[string]string{
-		"User-Agent": uaApp,
-		"Accept":     "application/json; charset=utf-8,application/x-protobuf",
+		"User-Agent":       "okhttp/4.12.0",
+		"Accept":           "application/json",
+		"Content-Encoding": "gzip",
 	}
 	if u, err := url.Parse(full); err == nil {
 		tk := u.Query().Get("_rticket")

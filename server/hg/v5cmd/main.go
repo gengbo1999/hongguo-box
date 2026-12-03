@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -9,9 +12,6 @@ import (
 	"net/url"
 	"os"
 	"time"
-	"crypto/rand"
-	"encoding/base64"
-	"bytes"
 )
 
 func main() {
@@ -33,12 +33,14 @@ func uuid() string {
 
 func parseI(s string) uint32 {
 	var v uint64
-	for i := 0; i < len(s); i++ { v = v*10 + uint64(s[i]-'0') }
+	for i := 0; i < len(s); i++ {
+		v = v*10 + uint64(s[i]-'0')
+	}
 	return uint32(v)
 }
-func be32(v uint32) []byte { return []byte{byte(v>>24), byte(v>>16), byte(v>>8), byte(v)} }
-func le32(v uint32) []byte { return []byte{byte(v), byte(v>>8), byte(v>>16), byte(v>>24)} }
-func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
+func be32(v uint32) []byte { return []byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)} }
+func le32(v uint32) []byte { return []byte{byte(v), byte(v >> 8), byte(v >> 16), byte(v >> 24)} }
+func b64(b []byte) string  { return base64.StdEncoding.EncodeToString(b) }
 
 func logf(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
 
@@ -47,11 +49,23 @@ func randHex(n int) string { b := make([]byte, n); rand.Read(b); return hex.Enco
 var uaApp = "com.phoenix.read/73532 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
 
 func baseQuery(ver string) url.Values {
+	// 与上游 7.4.7.32 真实客户端一致的精简 query（多带参数会让签名口径对不上）。
+	name := "7.4.5.32"
+	if ver == "74732" {
+		name = "7.4.7.32"
+	} else if ver == "73532" {
+		name = "7.3.5.32"
+	}
 	q := url.Values{}
-	for k, v := range map[string]string{"aid": "8662", "app_name": "novelread", "version_code": ver, "version_name": "7.4.5.32",
-		"manifest_version_code": ver, "update_version_code": ver, "channel": "update_64", "device_platform": "android",
-		"os": "android", "ssmix": "a", "device_type": "25053RT47C", "device_brand": "Redmi", "language": "zh", "os_api": "36",
-		"os_version": "16", "resolution": "1280*2772", "dpi": "520", "ac": "wifi"} {
+	for k, v := range map[string]string{
+		"aid": "8662", "app_name": "novelread",
+		"version_code": ver, "version_name": name,
+		"update_version_code": ver, "manifest_version_code": ver,
+		"os": "android", "ssmix": "a", "channel": "update_64",
+		"device_platform": "android", "device_type": "25053RT47C", "device_brand": "Redmi",
+		"os_version": "16", "os_api": "36", "ac": "wifi", "language": "zh",
+		"host_abi": "arm64-v8a",
+	} {
 		q.Set(k, v)
 	}
 	return q
@@ -75,15 +89,20 @@ func register() (string, string) {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	resp, err := http.DefaultClient.Do(req)
-	if err != nil { logf("register err %v", err); return "", "" }
+	if err != nil {
+		logf("register err %v", err)
+		return "", ""
+	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
 	var out map[string]any
 	json.Unmarshal(data, &out)
-	n := len(data); if n > 200 { n = 200 }
+	n := len(data)
+	if n > 200 {
+		n = 200
+	}
 	logf("register status=%d len=%d %s", resp.StatusCode, len(data), string(data[:n]))
 	d, _ := out["device_id_str"].(string)
 	i, _ := out["install_id_str"].(string)
 	return d, i
 }
-

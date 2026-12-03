@@ -613,7 +613,13 @@ enum PlayerAPI {
             HGLog.i("取流", "\(vid) 抖音缓存 \(since()) 档位\(dy.count)")
             return sorted(dy)
         }
-        // 0.5) 客户端直连：签名由服务端算、请求由手机发（机房出口被上游拦时唯一可用）
+        // 0.4) 服务端签名取流（v5 修复后机房也能拿到全档位）
+        let srv = await serverTracks(vid, dy: false)
+        if !srv.isEmpty {
+            HGLog.i("取流", "\(vid) 服务端 \(since()) 档位\(srv.count)")
+            return sorted(srv)
+        }
+        // 0.5) 客户端直连：签名由服务端算、请求由手机发（服务端出口被拦时的兜底）
         for round in 0..<2 {
             let direct = await clientTracks(vid)
             if !direct.isEmpty {

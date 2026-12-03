@@ -39,8 +39,8 @@ func mustHexBytes(value string) []byte {
 // hongguoPlaybackQuery 是 V5 播放链路的 74532 精简 query（N3urda/hongguoTV 实测档位）。
 func hongguoPlaybackQuery(deviceID, installID string) url.Values {
 	return url.Values{
-		"aid": {"8662"}, "app_name": {"novelread"}, "version_code": {"74532"}, "version_name": {"7.4.5.32"},
-		"update_version_code": {"74532"}, "manifest_version_code": {"74532"},
+		"aid": {"8662"}, "app_name": {"novelread"}, "version_code": {"74732"}, "version_name": {"7.4.7.32"},
+		"update_version_code": {"74732"}, "manifest_version_code": {"74732"},
 		"os": {"android"}, "ssmix": {"a"}, "channel": {"update_64"},
 		"device_platform": {"android"}, "device_type": {"25053RT47C"}, "device_brand": {"Redmi"},
 		"os_version": {"16"}, "os_api": {"36"}, "ac": {"wifi"}, "language": {"zh"}, "host_abi": {"arm64-v8a"},
@@ -506,7 +506,7 @@ func hongguoV5Medusa(queryHash, f13 []byte, ts uint32, who map[string]string, no
 	nonceText, started := hongguoV5ProcessNonce(nowMs)
 	// f5/f16 设备令牌：24 字符进程 nonce 前置 A 补足 25 位（N3urda/hongguoTV 实测口径）。
 	deviceToken := "A" + nonceText
-	flags := []byte{0x44, 0x80, 0, 0, 0, 0, 0, 0}
+	flags := []byte{0, 0, 0, 0, 0, 0, 0, 0}
 	deviceInfo := hongguoV5Proto([]hongguoV5Field{
 		hongguoV5Sint(1, 1), hongguoV5Sint(2, 2), hongguoV5Text(3, "8662"), hongguoV5Text(4, who["device_id"]),
 		hongguoV5Text(5, deviceToken), hongguoV5Text(6, "!noperm!"),
@@ -553,7 +553,7 @@ func hongguoV5Medusa(queryHash, f13 []byte, ts uint32, who map[string]string, no
 		hongguoV5Bytes(13, f13), hongguoV5Bytes(14, queryHash[0:6]),
 		hongguoV5Bytes(15, hongguoV5Proto([]hongguoV5Field{hongguoV5Sint(1, 305), hongguoV5Sint(2, 4), hongguoV5Sint(3, 694367), hongguoV5Sint(5, 1621072674)})),
 		hongguoV5Text(16, deviceToken),
-		hongguoV5Num(17, uint64(ts)), hongguoV5Text(20, "none"), hongguoV5Num(21, 312),
+		hongguoV5Num(17, uint64(ts)), hongguoV5Text(20, "none"), hongguoV5Num(21, 369),
 		hongguoV5Bytes(23, env),
 		hongguoV5Text(24, `{"cmr":16777216,"cmr2":16777216,"un_h":11,"vpn":0,"kd":0,"dyn":"","do":1,"tk":true}`),
 	})
