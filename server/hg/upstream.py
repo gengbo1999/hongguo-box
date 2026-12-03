@@ -635,26 +635,35 @@ def _v5_video_model(vid):
     return payload
 
 
+_LAST_MODEL_SOURCE = {"name": None}
+
+
 def video_model_best(vid):
     """优先 v5 签名取流；v5 拿不到再退 7.4.3.32 MetaSec，最后纯 JS。
 
     2026-12-03 起 v5 是唯一还能返回数据的入口（老路径全部 200+0）。
     """
     try:
-        return _v5_video_model(vid)
+        payload = _v5_video_model(vid)
+        _LAST_MODEL_SOURCE["name"] = "v5"
+        return payload
     except Exception as e:  # noqa: BLE001 - v5 失败就往下退
         v5_code = getattr(e, "code", type(e).__name__)
     if v5_code not in ("empty_body", "no_binary", "timeout", "bad_output", "bad_body"):
         # 明确的上游结论（无片源/不可播）不再白跑其它路径
         raise UpstreamError(v5_code, f"v5: {v5_code}") from None
     try:
-        return _metasec_video_model(vid)
+        payload = _metasec_video_model(vid)
+        _LAST_MODEL_SOURCE["name"] = "metasec"
+        return payload
     except Exception as e:  # noqa: BLE001 - 任何 metasec 失败都该降级
         metasec_code = getattr(e, "code", type(e).__name__)
     if metasec_code in _META_FINAL:
         raise UpstreamError(metasec_code, f"metasec: {metasec_code}") from None
     try:
-        return js_video_model(vid)
+        payload = js_video_model(vid)
+        _LAST_MODEL_SOURCE["name"] = "js"
+        return payload
     except UpstreamError as e:
         raise UpstreamError(e.code, f"{e.detail} (metasec: {metasec_code})") from e
 
@@ -704,12 +713,16 @@ def series_episodes(sid):
 
 
 def _resolve_tracks_metasec(vid):
-    """返回 (tracks, note, code)；code 供调用方判断要不要继续回退。"""
+    """返回 (tracks, note, code)；code 供调用方判断要不要继续回退。
+
+    2026-12-03 起走 `video_model_best`（v5 → MetaSec → JS）：上游只认 v5
+    签名，旧的 MetaSec 单独调用一律 200+0。
+    """
     try:
-        payload = _metasec_video_model(vid)
-    except Exception as e:  # MetaSecError 或签名器缺失，都不该拖慢主链
+        payload = video_model_best(vid)
+    except Exception as e:  # 签名器缺失/上游明确拒绝，都不该拖慢主链
         code = getattr(e, "code", type(e).__name__)
-        return None, f"metasec: {code}", code
+        return None, f"media: {code}", code
     tracks = parse_tracks(payload)
     if tracks and any(_playable_codec(t) for t in tracks):
         return tracks, None, None
@@ -722,9 +735,10 @@ def resolve_tracks(vid, host=None):
     """依次尝试 MetaSec、JS 取流与三条 unidbg 路径，返回 (tracks, 诊断信息)。"""
     started = time.time()
     notes = []
+    _LAST_MODEL_SOURCE["name"] = None
     tracks, note, code = _resolve_tracks_metasec(vid)
     if tracks:
-        return tracks, {"path": "metasec", "notes": notes}
+        return tracks, {"path": _LAST_MODEL_SOURCE["name"] or "media", "notes": notes}
     if note:
         notes.append(note)
     # 上游明确说「这个 vid 没有片源」时，后面的路径一条都不可能成功：JS 已在
