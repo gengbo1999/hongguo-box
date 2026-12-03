@@ -19,3 +19,6 @@ server/sign/v5/target/
 server/sign/v5/materials/*.part
 server/var/
 server/capture/
+
+# 本机调试用的签名二进制（镜像里由 Dockerfile 构建）
+server/hg/bin/

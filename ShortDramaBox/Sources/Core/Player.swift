@@ -331,7 +331,14 @@ enum PlayerAPI {
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               (obj["ok"] as? Bool) == true else { return [] }
 
-        return asArr(obj["tracks"]).compactMap { raw in
+        return mapServerTracks(obj)
+    }
+
+    /// 服务端 `{tracks:[…]}` → VideoTrack。**必须带上 spadeA**：
+    /// 红果下发的 cenc-aes-ctr 档位全都加密，密钥（spadeA）是播放的前提；
+    /// 早先漏了这一个字段，App 拿着密文直接喂 AVPlayer，报 -11800。
+    static func mapServerTracks(_ obj: [String: Any]) -> [VideoTrack] {
+        asArr(obj["tracks"]).compactMap { raw in
             let t = asDict(raw)
             let u = asStr(t["url"])
             guard !u.isEmpty else { return nil }
@@ -342,8 +349,60 @@ enum PlayerAPI {
             v.size = asInt(t["size"])
             v.codec = asStr(t["codec"])
             v.url = u
+            v.spadeA = asStr(t["spadeA"])
+            if v.spadeA.isEmpty { v.spadeA = asStr(t["spade_a"]) }
+            v.note = asStr(t["note"])
             return v
         }
+    }
+
+    /// 客户端直连取流：服务端只签名/解析，HTTP 请求由手机自己发。
+    ///
+    /// 2026-12 起红果播放接口按**出口 IP 段**拦截：机房（k3s、VPS）一律回
+    /// 200+空正文，家宽/移动网络能拿到数据。签名不绑定出口 IP，所以把两件事
+    /// 拆开——签名在服务端算（Go 二进制），请求由手机发，响应再回服务端解析。
+    static func clientTracks(_ vid: String) async -> [VideoTrack] {
+        guard RemoteResolver.isEnabled, let root = RemoteResolver.base,
+              let signURL = URL(string: root + "/api/playback/sign") else { return [] }
+        var comps = URLComponents(url: signURL, resolvingAgainstBaseURL: false)
+        comps?.queryItems = [URLQueryItem(name: "vid", value: vid)]
+        guard let sURL = comps?.url else { return [] }
+
+        var sReq = URLRequest(url: sURL)
+        sReq.timeoutInterval = 15
+        sReq.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (sData, sResp) = try? await URLSession.shared.data(for: sReq),
+              (sResp as? HTTPURLResponse)?.statusCode == 200,
+              let sObj = (try? JSONSerialization.jsonObject(with: sData)) as? [String: Any],
+              (sObj["ok"] as? Bool) == true,
+              let urlStr = sObj["url"] as? String, let upURL = URL(string: urlStr),
+              let headers = sObj["headers"] as? [String: Any],
+              let body = sObj["body"] as? String
+        else { return [] }
+
+        var up = URLRequest(url: upURL)
+        up.httpMethod = "POST"
+        up.timeoutInterval = 15
+        for (k, v) in headers { up.setValue(asStr(v), forHTTPHeaderField: k) }
+        up.httpBody = body.data(using: .utf8)
+        guard let (raw, upResp) = try? await URLSession.shared.data(for: up),
+              (upResp as? HTTPURLResponse)?.statusCode == 200,
+              raw.count > 200,
+              let rawObj = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
+              let pURL = URL(string: root + "/api/playback/parse")
+        else { return [] }
+
+        var pReq = URLRequest(url: pURL)
+        pReq.httpMethod = "POST"
+        pReq.timeoutInterval = 12
+        pReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        pReq.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let pBody = try? JSONSerialization.data(withJSONObject: ["vid": vid, "raw": rawObj]),
+              let (pData, pResp) = try? await URLSession.shared.data(for: pReq),
+              (pResp as? HTTPURLResponse)?.statusCode == 200,
+              let pObj = (try? JSONSerialization.jsonObject(with: pData)) as? [String: Any]
+        else { return [] }
+        return mapServerTracks(pObj)
     }
 
     static func remoteTracks(_ vid: String) async -> [VideoTrack] {
@@ -554,7 +613,17 @@ enum PlayerAPI {
             HGLog.i("取流", "\(vid) 抖音缓存 \(since()) 档位\(dy.count)")
             return sorted(dy)
         }
-        // 1) 服务端签名网关（当前唯一能稳定拿 1080p 的路径）
+        // 0.5) 客户端直连：签名由服务端算、请求由手机发（机房出口被上游拦时唯一可用）
+        for round in 0..<2 {
+            let direct = await clientTracks(vid)
+            if !direct.isEmpty {
+                HGLog.i("取流", "\(vid) 直连 \(since()) 档位\(direct.count)")
+                return sorted(direct)
+            }
+            if round == 0 { try? await Task.sleep(nanoseconds: 600_000_000) }
+        }
+        reasons.append("直连空")
+        // 1) 服务端签名网关（机房出口多半拿不到，留给能通的部署）
         var remote = await remoteTracks(vid)
         if remote.isEmpty {
             // 上游偶发 200 空体 / pod 刚重启时，服务端这一下可能真拿不到档位。

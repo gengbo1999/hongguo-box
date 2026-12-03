@@ -34,6 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import catalog
 import douyin
 import upstream
+import v5
 
 DB_PATH = os.environ.get("HG_DB", "/data/hongguo.db")
 SEED_INDEX = os.environ.get("HG_SEED_INDEX", "/data/index.bin.z")
@@ -1027,6 +1028,39 @@ class Handler(BaseHTTPRequestHandler):
                          (time.time() - t0) * 1000)
             return self._send(200, {"ok": bool(best), "best": best,
                                     "tracks": tracks, "diag": diag})
+
+        # ---- 客户端直连: 服务端只签名/解析，HTTP 请求由 App 用自己的网络发
+        # 上游按出口 IP 段拦截机房流量（同一签名在家宽/手机网络能拿到数据），
+        # 所以把「签名」和「发送」拆开：App 用 /api/playback/sign 拿签名请求，
+        # 自己 POST 给上游，再把原始响应 body 交给 /api/playback/parse 解析成档位。
+        if p == "/api/playback/sign":
+            vid = (qs.get("vid") or [""])[0].strip()
+            if not re.fullmatch(r"[0-9]{8,24}", vid or ""):
+                return self._send(400, {"ok": False, "error": "bad_vid"})
+            try:
+                req = v5.signed_request(vid)
+            except v5.V5Error as e:
+                return self._send(502, {"ok": False, "error": e.code,
+                                        "detail": (e.detail or "")[:200]})
+            return self._send(200, {"ok": True, **req})
+
+        if p == "/api/playback/parse":
+            body = self._json_body()
+            if not isinstance(body, dict):
+                return self._send(400, {"ok": False, "error": "bad_body"})
+            vid = str(body.get("vid") or "")
+            raw = body.get("raw")
+            if not isinstance(raw, dict):
+                return self._send(400, {"ok": False, "error": "bad_raw"})
+            tracks = upstream.parse_tracks(raw)
+            clear = [t for t in tracks if _decryptable_track(t)]
+            best = upstream.pick_best(clear)
+            if tracks and not clear:
+                return self._send(200, {"ok": False, "error": "encrypted",
+                                        "best": None, "tracks": []})
+            return self._send(200, {"ok": bool(best), "best": best,
+                                    "tracks": clear,
+                                    "diag": {"notes": [f"client-fetch vid={vid} n={len(clear)}"]}})
 
         # ---- 目录层: 客户端原本读内置 index.bin.z, 现在全部走这里
         if p == "/api/tags":

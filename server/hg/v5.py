@@ -80,3 +80,42 @@ def video_model(vid, tries=4, timeout=90):
     if not isinstance(body, dict):
         raise V5Error("bad_body", type(body).__name__)
     return body
+
+def signed_request(vid, timeout=60):
+    """只签名不发送：返回 {url, headers, body, device_id, install_id}。
+
+    给「服务端出口被上游按 IP 段拦截、客户端网络正常」的场景用：
+    服务端把签好的请求交给 App，由 App 用自己的网络打上游。
+    签名不绑定出口 IP，只绑定 device_id/iid 与时间戳。
+    """
+    path = _default_bin()
+    if not available():
+        raise V5Error("no_binary", path)
+    args = [path, "v5", "-sign", "-vid", str(vid)]
+    try:
+        with _LOCK:
+            proc = subprocess.run(
+                args, capture_output=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as e:
+        raise V5Error("timeout", str(timeout)) from e
+    out = (proc.stdout or b"").decode("utf-8", "replace").strip()
+    line = out.splitlines()[-1] if out else ""
+    try:
+        payload = json.loads(line)
+    except ValueError as e:
+        raise V5Error("bad_output", (line or proc.stderr.decode("utf-8", "replace")[:200])) from e
+    if not payload.get("ok"):
+        raise V5Error(str(payload.get("error") or "sign_failed"),
+                      json.dumps(payload, ensure_ascii=False)[:200])
+    url = payload.get("url")
+    headers = payload.get("headers")
+    body = payload.get("body")
+    if not isinstance(url, str) or not isinstance(headers, dict) or not isinstance(body, str):
+        raise V5Error("bad_body", "signed_request 字段不全")
+    return {
+        "url": url,
+        "headers": {str(k): str(v) for k, v in headers.items()},
+        "body": body,
+        "device_id": payload.get("device_id", ""),
+        "install_id": payload.get("install_id", ""),
+    }
