@@ -28,6 +28,16 @@ RUN cargo build --release --locked
 # unidbg 的 JNI 库 natives/linux_64/libunicorn_java.so 是 glibc 编译的,
 # 在 musl 上 System.loadLibrary 直接 UnsatisfiedLinkError: no unicorn_java,
 # 签名进程虽然端口起来了但线程当场死掉, 表现就是 /sign 连不上.
+# v5 签名取流命令行（server/hg/v5cmd，纯标准库，静态编译）
+#
+# 2026-12-03 起上游播放接口只认 v5 Medusa/Helios 签名，而且同一个匿名身份
+# 反复请求会被静默回 200+0，必须每次尝试重新注册设备；这些逻辑在 Go 侧，
+# 镜像里只需要一个 5.8M 的静态产物，所以单独一个阶段，不污染运行镜像。
+FROM golang:1.23-bookworm AS v5build
+WORKDIR /src
+COPY server/hg/v5cmd ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/hgv5 .
+
 FROM python:3.12-slim
 
 # iproute2 提供 ss, 用来发现 unidbg 的临时监听端口
@@ -49,6 +59,7 @@ RUN set -eux; \
 WORKDIR /app
 
 # 只 COPY 一个一定存在的目录, 其余用 shell 判断, 保证缺材料时镜像仍能构建
+COPY --from=v5build /out/hgv5 /app/bin/hgv5
 COPY server/ /app/src/
 
 RUN set -eux; \
