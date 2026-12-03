@@ -973,7 +973,9 @@ private struct FeedCard: View {
                 // 还在等续播 seek：这时的 0 秒是正常的
                 if resuming { continue }
                 if p.currentItem?.status == .failed {
-                    let err = p.currentItem?.error.map { "\(($0 as NSError).domain)#\(($0 as NSError).code) \($0.localizedDescription)" } ?? "nil"
+                    let e = p.currentItem?.error as NSError?
+                    let under = (e?.userInfo[NSUnderlyingErrorKey] as? NSError).map { " \($0.code)" } ?? ""
+                    let err = e.map { "\($0.domain)#\($0.code)\(under) \($0.localizedDescription)" } ?? "nil"
                     // 文件本身解不出来（盒子结构完好、样本数据坏），用同一个 URL
                     // 重建播放器只会再失败一次 —— 丢掉这份缓存重新取流。
                     HGLog.w("推荐", "预览片源解码失败（\(err)），丢掉缓存重新取流")
