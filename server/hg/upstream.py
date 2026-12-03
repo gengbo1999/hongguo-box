@@ -596,7 +596,12 @@ _V5_FAIL = {}
 
 
 def _v5_module():
-    from . import v5  # noqa: PLC0415 - 延迟导入，缺二进制也不影响其它路径
+    # 延迟导入：缺二进制也不影响其它路径。容器里是扁平布局（/app/*.py），
+    # 本地是包布局（server/hg/），两种都要能导入。
+    try:
+        from . import v5  # noqa: PLC0415
+    except ImportError:  # pragma: no cover - 扁平布局
+        import v5  # noqa: PLC0415
     return v5
 
 

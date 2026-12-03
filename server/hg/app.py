@@ -34,7 +34,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import catalog
 import douyin
 import upstream
-import v5
+try:  # 容器内是扁平布局（/app/*.py），本地是包布局（server/hg/）
+    from . import v5
+except ImportError:  # pragma: no cover
+    import v5
 
 DB_PATH = os.environ.get("HG_DB", "/data/hongguo.db")
 SEED_INDEX = os.environ.get("HG_SEED_INDEX", "/data/index.bin.z")
