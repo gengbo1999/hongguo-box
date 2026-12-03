@@ -494,7 +494,7 @@ _META_TTL = 900
 # 上游对「这个 vid 没有片源」的回答是确定性的（code!=0 / 空体），重试几十次也
 # 一样；这类结果必须短期记住，否则同一个坏 vid 每被点一次就白等一轮上游。
 _META_FAIL = {}
-_META_FAIL_TTL = 600
+_META_FAIL_TTL = 60
 # 这些 code 表示「上游明确说没有」，可以跳过后续所有回退路径（JS 路径在全网
 # 失效后每次都要白跑 ~3.7s，正好把客户端 6s 预算烧掉）。
 _META_FINAL = {"upstream_code", "metasec_cached_fail", "codec_unplayable"}
@@ -564,15 +564,60 @@ def _metasec_video_model(vid):
             return cached
     _metasec = _metasec_module()
 
+    # 上游对同一份签名会间歇性返回 200+0 字节（同一秒内换个请求就可能成功），
+    # 所以 empty_body 不能一次就认输：连打三次，其余错误照旧直接上抛。
+    last = None
+    for attempt in range(3):
+        try:
+            payload = _metasec.video_model(vid)
+            break
+        except Exception as e:  # noqa: BLE001 - 只记录确定性的「无片源」
+            last = e
+            code = getattr(e, "code", type(e).__name__)
+            if code != "empty_body" or attempt == 2:
+                if code in _META_FINAL - {"metasec_cached_fail"}:
+                    _META_FAIL[vid] = (now, code)
+                    if len(_META_FAIL) > 2000:
+                        _META_FAIL.clear()
+                raise
+            time.sleep(0.5 * (attempt + 1))
+    else:  # pragma: no cover - 循环里一定会 break 或 raise
+        raise last
+    _META_CACHE[key] = (now, payload)
+    if len(_META_CACHE) > _JS_CACHE_MAX:
+        _META_CACHE.clear()
+    put = _CACHE_HOOKS["put"]
+    if put is not None:
+        put(key, payload)
+    return payload
+
+
+def _v5_module():
+    from . import v5  # noqa: PLC0415 - 延迟导入，缺二进制也不影响其它路径
+    return v5
+
+
+def _v5_video_model(vid):
+    """v5 签名取流（2026-12-03 起唯一还能拿到片源的路）。
+
+    上游对「同一身份反复请求」静默回 200+0，Go 侧每次重试都会换新身份；
+    这里只做缓存与失败记忆，避免同一个坏 vid 反复注册设备。
+    """
+    key = "v5:" + _meta_key(vid)
+    now = time.time()
+    failed = _meta_fail(vid)
+    if failed:
+        raise UpstreamError("metasec_cached_fail", failed)
+    hit = _META_CACHE.get(key)
+    if hit and now - hit[0] < _META_TTL:
+        return hit[1]
     try:
-        payload = _metasec.video_model(vid)
-    except Exception as e:  # noqa: BLE001 - 只记录确定性的「无片源」
+        payload = _v5_module().video_model(vid)
+    except Exception as e:  # noqa: BLE001 - 统一成 UpstreamError 交给上层回退
         code = getattr(e, "code", type(e).__name__)
-        if code in _META_FINAL - {"metasec_cached_fail"}:
-            _META_FAIL[vid] = (now, code)
-            if len(_META_FAIL) > 2000:
-                _META_FAIL.clear()
-        raise
+        if code == "empty_body":
+            raise UpstreamError(code, "v5: empty body") from None
+        raise UpstreamError(code, f"v5: {e}") from e
     _META_CACHE[key] = (now, payload)
     if len(_META_CACHE) > _JS_CACHE_MAX:
         _META_CACHE.clear()
@@ -583,11 +628,17 @@ def _metasec_video_model(vid):
 
 
 def video_model_best(vid):
-    """优先 7.4.3.32 MetaSec（唯一能拿 1080p 的路），失败再退纯 JS 签名。
+    """优先 v5 签名取流；v5 拿不到再退 7.4.3.32 MetaSec，最后纯 JS。
 
-    上游明确回答「没有片源」时直接抛出，不再白跑一遍 JS —— JS 路径在 11-17
-    之后必然失败，每跑一次要 3.7s。
+    2026-12-03 起 v5 是唯一还能返回数据的入口（老路径全部 200+0）。
     """
+    try:
+        return _v5_video_model(vid)
+    except Exception as e:  # noqa: BLE001 - v5 失败就往下退
+        v5_code = getattr(e, "code", type(e).__name__)
+    if v5_code not in ("empty_body", "no_binary", "timeout", "bad_output", "bad_body"):
+        # 明确的上游结论（无片源/不可播）不再白跑其它路径
+        raise UpstreamError(v5_code, f"v5: {v5_code}") from None
     try:
         return _metasec_video_model(vid)
     except Exception as e:  # noqa: BLE001 - 任何 metasec 失败都该降级
