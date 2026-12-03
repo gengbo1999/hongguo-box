@@ -723,6 +723,7 @@ def _resolve_tracks_metasec(vid):
     2026-12-03 起走 `video_model_best`（v5 → MetaSec → JS）：上游只认 v5
     签名，旧的 MetaSec 单独调用一律 200+0。
     """
+    _LAST_MODEL_SOURCE["name"] = None
     try:
         payload = video_model_best(vid)
     except Exception as e:  # 签名器缺失/上游明确拒绝，都不该拖慢主链
@@ -740,7 +741,6 @@ def resolve_tracks(vid, host=None):
     """依次尝试 MetaSec、JS 取流与三条 unidbg 路径，返回 (tracks, 诊断信息)。"""
     started = time.time()
     notes = []
-    _LAST_MODEL_SOURCE["name"] = None
     tracks, note, code = _resolve_tracks_metasec(vid)
     if tracks:
         return tracks, {"path": _LAST_MODEL_SOURCE["name"] or "media", "notes": notes}

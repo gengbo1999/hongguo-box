@@ -28,6 +28,11 @@ import random
 import re
 import threading
 import time
+
+try:  # 容器内扁平布局 / 本地包布局
+    from .logutil import log
+except ImportError:  # pragma: no cover
+    from logutil import log
 import unicodedata
 
 # 图床地址和客户端 LocalIndex 里的拼法完全一致
@@ -254,7 +259,7 @@ def fill_norms(c, batch=5000):
         n += len(rows)
         c.commit()
     if n:
-        print(f"[catalog] 补齐 norm {n} 行", flush=True)
+        log(f"[catalog] 补齐 norm {n} 行")
     return n
 
 
@@ -363,8 +368,9 @@ def _rebuild_works_body(c, t0, batch):
         raise
     with _bucket_lock:
         _bucket_cache.update({"sig": None, "limit": 0, "items": []})
-    print(f"[catalog] work {work_count(c)} 个 / 来源 {c.execute('SELECT COUNT(*) FROM work_source').fetchone()[0]} 条 /"
-          f" 标签 {len(name2tid)} 个, 用时 {time.time() - t0:.1f}s", flush=True)
+    log(f"[catalog] work {work_count(c)} 个 / 来源 "
+        f"{c.execute('SELECT COUNT(*) FROM work_source').fetchone()[0]} 条 / "
+        f"标签 {len(name2tid)} 个, 用时 {time.time() - t0:.1f}s")
     return True
 
 

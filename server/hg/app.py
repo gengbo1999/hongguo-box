@@ -49,6 +49,87 @@ CATEGORIES = [("real-drama", "真人剧"), ("comic-drama", "漫剧"),
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
       "(KHTML, like Gecko) Version/17.0 Safari/605.1.15")
 
+# ---------------------------------------------------------------- 日志
+# 统一走 log(): 一行一个事件 + 本地时间戳 + 级别, kubectl logs 直接能读。
+# 之前全是裸 print, 没有时间也分不出正常/异常；访问日志又被 log_message
+# 直接 pass 掉, 所以"常态下什么都没打"。
+try:  # 容器内扁平布局 / 本地包布局都能导入
+    from .logutil import log, LOG_LEVEL
+except ImportError:  # pragma: no cover
+    from logutil import log, LOG_LEVEL
+
+
+# 探针每几秒打一次 /healthz, 正常时不刷屏；非 2xx 一律照打。
+ACCESS_QUIET_PATHS = ("/healthz", "/")
+STAT_SEC = int(os.environ.get("HG_STAT_SEC", "300"))
+
+
+class _Stats:
+    """滚动窗口统计，定时打一行摘要；没请求时也能看出进程还活着。"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.reset()
+
+    def reset(self):
+        self.t0 = time.time()
+        self.req = 0
+        self.ok = 0
+        self.bad = 0
+        self.srv = 0
+        self.nbytes = 0
+        self.ms = 0.0
+        self.slow = 0
+        self.errors = {}
+
+    def hit(self, code, nbytes, dt):
+        with self.lock:
+            self.req += 1
+            self.nbytes += nbytes
+            self.ms += dt * 1000
+            if code < 400:
+                self.ok += 1
+            elif code < 500:
+                self.bad += 1
+            else:
+                self.srv += 1
+            if dt > 1.5:
+                self.slow += 1
+
+    def err(self, key):
+        with self.lock:
+            self.errors[key] = self.errors.get(key, 0) + 1
+
+    def snapshot(self):
+        with self.lock:
+            d = {"sec": max(1, int(time.time() - self.t0)), "req": self.req,
+                 "ok": self.ok, "bad": self.bad, "srv": self.srv,
+                 "nbytes": self.nbytes,
+                 "avg": (self.ms / self.req) if self.req else 0.0,
+                 "slow": self.slow, "errors": dict(self.errors)}
+            self.reset()
+            return d
+
+
+STAT = _Stats()
+
+
+def _stat_loop():
+    while True:
+        time.sleep(STAT_SEC)
+        s = STAT.snapshot()
+        if s["req"] == 0 and not s["errors"]:
+            log(f"[stat] 近 {s['sec']}s 无请求，进程存活，库存 {count_series()} 条")
+            continue
+        extra = ""
+        if s["errors"]:
+            extra = " 错误=" + " ".join(
+                f"{k}×{v}" for k, v in sorted(s["errors"].items()))
+        log(f"[stat] 近 {s['sec']}s 请求 {s['req']}（2xx {s['ok']} / 4xx {s['bad']}"
+            f" / 5xx {s['srv']}） 平均 {s['avg']:.0f}ms 慢于 1.5s {s['slow']}"
+            f" 下行 {s['nbytes'] / 1024:.0f}KB{extra}")
+
+
 # RLock: /healthz 会在持锁区间里再调 conn(), 可重入才不会自锁
 _db_lock = threading.RLock()
 _local = threading.local()
@@ -133,7 +214,7 @@ def _vm_cache_put(vid, payload):
                 (str(vid), json.dumps(payload, ensure_ascii=False), int(time.time())))
             c.commit()
     except Exception as e:  # noqa: BLE001 缓存写失败不影响取流
-        print(f"[cache] 写失败 {e!r}", flush=True)
+        log(f"[cache] 写失败 {e!r}")
 
 
 upstream.set_cache_hooks(_vm_cache_get, _vm_cache_put)
@@ -171,9 +252,17 @@ def record_track(handler, vid, ok, defs, best, diag, ms, err=None):
             _track_stats["fail"] += 1
         if best in _LOW_DEFS:
             _track_stats["low"] += 1
-    print(f"[tracks] vid={ev['vid']} ok={ev['ok']} best={best} "
-          f"n={len(defs)} ms={ev['ms']} ip={ev['ip']} ua={ua[:40]!r}"
-          + (f" err={err}" if err else ""), flush=True)
+    # 成功的常规请求已经在 [http] 里有一行, 这里只报异常/低档/慢请求,
+    # 免得同一个 vid 一次请求打两行。
+    slow = ev["ms"] > 2500
+    if ok and best not in _LOW_DEFS and not slow:
+        return
+    src = (diag or {}).get("path") or "-"
+    lvl = "I" if ok and not slow else "W"
+    log(f"[tracks] vid={ev['vid']} best={best or '-'} 档位{len(defs)} "
+        f"src={src} 耗时{ev['ms']}ms ip={ev['ip']} ua={ua[:32]!r}"
+        + (f" err={err}" if err else "")
+        + (f" notes={ev['notes']}" if ev["notes"] else ""), lvl)
 
 
 def upsert_many(rows):
@@ -283,7 +372,7 @@ def seed_from_legacy():
     if seeded and seeded != "none":
         return
     if not os.path.exists(SEED_INDEX):
-        print(f"[seed] 没有内置索引 {SEED_INDEX}, 跳过", flush=True)
+        log(f"[seed] 没有内置索引 {SEED_INDEX}, 跳过")
         if not seeded:
             db_set_meta("seeded", "none")
         return
@@ -299,7 +388,7 @@ def seed_from_legacy():
     if batch:
         upsert_many(batch)
     db_set_meta("seeded", f"{n}@{int(time.time())}")
-    print(f"[seed] 载入 {n} 条, 用时 {time.time() - t0:.1f}s", flush=True)
+    log(f"[seed] 载入 {n} 条, 用时 {time.time() - t0:.1f}s")
 
 
 # ------------------------------------------------------------- 站点抓取
@@ -428,7 +517,7 @@ def web_search(q, timeout=5):
             "Referer": SITE + "/", "X-Xs-From-Web": "1"})
         j = json.loads(raw)
     except Exception as e:  # noqa: BLE001
-        print(f"[search] 站内搜索失败 {e!r}", flush=True)
+        log(f"[search] 站内搜索失败 {e!r}")
     else:
         total = _i(j.get("totalCount"))
         for item in (j.get("searchList") or []):
@@ -453,8 +542,18 @@ def crawl_category(slug, max_pages=8, budget=None):
         url = f"{SITE}/category/{slug}" + (f"?page={page}" if page > 1 else "")
         try:
             j = router_json(http_text(url))
+        except urllib.error.HTTPError as e:
+            # 翻到分类末页站方回 404，是最常见的正常结束，别当故障刷日志。
+            if e.code == 404:
+                log(f"[crawl] {slug} 到第 {page} 页为止（404，共 {total} 条）", "D")
+                break
+            log(f"[crawl] {slug} p{page} 失败 {e!r}", "W")
+            dead += 1
+            if dead >= 2:
+                break
+            continue
         except Exception as e:  # noqa: BLE001
-            print(f"[crawl] {slug} p{page} 失败 {e!r}", flush=True)
+            log(f"[crawl] {slug} p{page} 失败 {e!r}", "W")
             dead += 1
             if dead >= 2:
                 break
@@ -484,7 +583,7 @@ def crawl_home():
     try:
         j = router_json(http_text(SITE + "/"))
     except Exception as e:  # noqa: BLE001
-        print(f"[crawl] 首页失败 {e!r}", flush=True)
+        log(f"[crawl] 首页失败 {e!r}")
         return 0
     if not j:
         return 0
@@ -510,17 +609,17 @@ def refresh(budget_sec=120):
         n += crawl_category(slug, max_pages=10, budget=budget)
     db_set_meta("refreshed", int(time.time()))
     db_set_meta("refresh_rows", n)
-    print(f"[crawl] 本轮 {n} 条, 用时 {time.time() - t0:.1f}s, 库存 {count_series()}", flush=True)
+    log(f"[crawl] 本轮 {n} 条, 用时 {time.time() - t0:.1f}s, 库存 {count_series()}")
     try:
         rebuild_catalog_index()
     except Exception as e:  # noqa: BLE001
-        print(f"[catalog] 标签倒排重建失败 {e!r}", flush=True)
+        log(f"[catalog] 标签倒排重建失败 {e!r}")
     try:
         rp = recheck_pending()
         if rp["promoted"] or rp["matched"]:
             rebuild_catalog_index()
     except Exception as e:  # noqa: BLE001
-        print(f"[pending] 重判失败 {e!r}", flush=True)
+        log(f"[pending] 重判失败 {e!r}")
     return n
 
 
@@ -578,9 +677,9 @@ def recheck_pending(limit=2000):
                 c.execute("UPDATE dy_pending SET checked=? WHERE sid IN (%s)"
                           % ",".join("?" * len(chunk)), [now] + chunk)
     if promoted:
-        print(f"[pending] 转正 {len(promoted)} 条（红果已越过其 created 仍无此剧）", flush=True)
+        log(f"[pending] 转正 {len(promoted)} 条（红果已越过其 created 仍无此剧）")
     if matched:
-        print(f"[pending] 丢弃 {len(matched)} 条（红果已收录同名剧）", flush=True)
+        log(f"[pending] 丢弃 {len(matched)} 条（红果已收录同名剧）")
     return {"matched": len(matched), "promoted": len(promoted), "stay": len(stay)}
 
 
@@ -590,7 +689,7 @@ def refresh_loop():
         try:
             refresh()
         except Exception as e:  # noqa: BLE001
-            print(f"[crawl] 异常 {e!r}", flush=True)
+            log(f"[crawl] 异常 {e!r}")
 
 
 def _numeric_vids(vids):
@@ -608,6 +707,7 @@ def fetch_detail(sid):
     """
     sid = _s(sid)
     sd = None
+    site_err = None
     try:
         j = router_json(http_text(f"{SITE}/detail?series_id={urllib.parse.quote(sid)}"))
         ld = (j or {}).get("loaderData") or {}
@@ -616,16 +716,25 @@ def fetch_detail(sid):
         if not isinstance(sd, dict):
             sd = None
     except Exception as e:  # 红果对未知 sid 会回 500，别让它把请求线程打崩
-        print(f"[detail] {sid!r} 站方详情失败 {e!r}", flush=True)
+        site_err = e
     site_vids = [_s(v) for v in ((sd or {}).get("vid_list") or []) if _s(v)]
     vids = _numeric_vids(site_vids)
     vd = {}
+    up_err = None
     if not vids:
         try:
             fetched, vd = upstream.series_episodes(sid)
             vids = _numeric_vids(fetched)
         except Exception as e:  # noqa: BLE001 - 上游失败仍可用站点 token 回 360p
-            print(f"[detail] {sid!r} 上游分集详情失败 {e!r}", flush=True)
+            up_err = e
+    if site_err or up_err:
+        # 下架剧是常态（站方 404 / 上游 101001），不是故障：并成一行 WARN。
+        # 其它异常才把两边原文都带上，方便真的排障。
+        text = f"{site_err or ''} {up_err or ''}"
+        if "101001" in text or "404" in text or "Not Found" in text:
+            log(f"[detail] {sid!r} 已下架或站方已删（404/101001），跳过", "W")
+        else:
+            log(f"[detail] {sid!r} 拉取失败 site={site_err!r} up={up_err!r}", "W")
     row = series_row(sd) if sd else None
     if row is None and isinstance(vd, dict) and vd:
         meta = dict(vd)
@@ -824,8 +933,11 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "hongguo/1.0"
 
-    def log_message(self, fmt, *args):  # 安静点
+    def log_message(self, fmt, *args):  # 访问日志统一走 _access()
         pass
+
+    def log_error(self, fmt, *args):
+        log("[http] 连接异常 " + (fmt % args), "W")
 
     def finish(self):
         # 连接线程结束时把它那条 sqlite 连接关掉。不关的话短连接（探针、curl）
@@ -856,6 +968,27 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
             pass
+        self._access(code, len(body))
+
+    def _access(self, code, nbytes):
+        """一条一行访问日志。健康检查成功时不打，失败照打。"""
+        t0 = getattr(self, "_t0", None)
+        if t0 is None:  # 极端情况下还没进 do_*，退化成不计时长
+            t0 = time.time()
+        dt = time.time() - t0
+        STAT.hit(code, nbytes, dt)
+        path = self.path or "/"
+        base = urllib.parse.urlparse(path).path.rstrip("/") or "/"
+        if code >= 400:
+            STAT.err(f"{code} {base}")
+        if code < 400 and base in ACCESS_QUIET_PATHS:
+            return
+        short = path if len(path) <= 96 else path[:93] + "..."
+        ua = (self.headers.get("User-Agent") or "-")[:32]
+        lvl = "I" if code < 400 else ("W" if code < 500 else "E")
+        log(f"[http] {self.command} {short} {code} {dt * 1000:.0f}ms "
+            f"{nbytes / 1024:.1f}KB ua={ua!r}"
+            + (f" 备注={self._note}" if getattr(self, "_note", "") else ""), lvl)
 
     def _json_body(self):
         n = int(self.headers.get("content-length") or 0)
@@ -868,6 +1001,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # -------------------------------------------------------- GET
     def do_GET(self):
+        self._t0 = time.time()
+        self._note = ""
         u = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(u.query)
         p = u.path.rstrip("/") or "/"
@@ -914,7 +1049,7 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         upsert_many(web_rows)
                     except sqlite3.Error as e:  # noqa: BLE001
-                        print(f"[search] 落库失败 {e!r}", flush=True)
+                        log(f"[search] 落库失败 {e!r}")
                     items, ids = [], set()
                     # 站方结果按相关度排过序，先放进来；本地命中再去重合并。
                     web_items = []
@@ -1025,6 +1160,9 @@ class Handler(BaseHTTPRequestHandler):
                                         "best": None, "tracks": [], "diag": diag})
             tracks = clear
             best = upstream.pick_best(tracks)
+            self._note = (f"vid={vid} {len(tracks)}档 "
+                          f"best={(best or {}).get('definition') or '-'} "
+                          f"src={(diag or {}).get('path') or '-'}")
             record_track(self, vid, bool(best),
                          [t.get("definition") for t in tracks],
                          (best or {}).get("definition"), diag,
@@ -1250,6 +1388,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------- POST
     def do_POST(self):
+        self._t0 = time.time()
+        self._note = ""
         u = urllib.parse.urlparse(self.path)
         p = u.path.rstrip("/")
         body = self._json_body()
@@ -1435,18 +1575,18 @@ def warm_identity():
     # server/sign/js，一律以 upstream 的解析结果为准。
     script = upstream.JS_REGISTER
     if not os.path.isfile(script):
-        print(f"[warm] 跳过：{script} 不存在", flush=True)
+        log(f"[warm] 跳过：{script} 不存在")
         return
     t0 = time.time()
     try:
         p = subprocess.run([upstream._node_bin(), script],
                            capture_output=True, timeout=60, check=False)
     except Exception as e:  # noqa: BLE001 预热失败不影响服务，取流时还会再注册
-        print(f"[warm] 设备注册失败 {e!r}", flush=True)
+        log(f"[warm] 设备注册失败 {e!r}")
         return
     out = (p.stdout or b"").decode("utf-8", "replace").strip()
     err = (p.stderr or b"").decode("utf-8", "replace").strip()
-    print(f"[warm] 设备身份 {out or err} {time.time() - t0:.1f}s", flush=True)
+    log(f"[warm] 设备身份 {out or err} {time.time() - t0:.1f}s")
 
 
 def warm_metasec():
@@ -1459,10 +1599,10 @@ def warm_metasec():
     try:
         _ms = upstream._metasec_module()
     except ImportError:
-        print("[warm] metasec 模块缺失, /api/tracks 将回退旧签名", flush=True)
+        log("[warm] metasec 模块缺失, /api/tracks 将回退旧签名")
         return
     if not _ms.available():
-        print(f"[warm] metasec 跳过: 没有签名器 {_ms._BIN}", flush=True)
+        log(f"[warm] metasec 跳过: 没有签名器 {_ms._BIN}")
         return
     t0 = time.time()
     try:
@@ -1471,10 +1611,10 @@ def warm_metasec():
         device = _ms._device_profile(ident)
         _ms.token(device)
     except Exception as e:  # noqa: BLE001 预热失败不影响服务, 取流时会再试
-        print(f"[warm] metasec 失败 {e!r}", flush=True)
+        log(f"[warm] metasec 失败 {e!r}")
         return
-    print(f"[warm] metasec 就绪 device={ident.get('device_id')} "
-          f"{time.time() - t0:.1f}s", flush=True)
+    log(f"[warm] metasec 就绪 device={ident.get('device_id')} "
+        f"耗时{time.time() - t0:.1f}s")
 
 
 def main():
@@ -1483,11 +1623,11 @@ def main():
         try:
             seed_from_legacy()
         except Exception as e:  # noqa: BLE001
-            print(f"[seed] 失败 {e!r}", flush=True)
+            log(f"[seed] 失败 {e!r}")
     try:
         rebuild_catalog_index()
     except Exception as e:  # noqa: BLE001
-        print(f"[catalog] 标签倒排重建失败 {e!r}", flush=True)
+        log(f"[catalog] 标签倒排重建失败 {e!r}")
     # PORT 可能是空串(环境里显式给了空值), int("") 会直接把进程带走, 兜回默认端口
     try:
         port = int((os.environ.get("PORT") or "").strip() or "8787")
@@ -1495,9 +1635,10 @@ def main():
         port = 8787
     threading.Thread(target=warm_identity, daemon=True).start()
     threading.Thread(target=warm_metasec, daemon=True).start()
+    threading.Thread(target=_stat_loop, daemon=True).start()
     if REFRESH_SEC > 0:
         threading.Thread(target=refresh_loop, daemon=True).start()
-        print(f"[crawl] 每 {REFRESH_SEC}s 刷新一次", flush=True)
+        log(f"[crawl] 每 {REFRESH_SEC}s 刷新一次")
     class Server(ThreadingHTTPServer):
         # 默认 listen backlog 只有 5。k8s 探针 + 客户端并发打进来时会直接丢连接
         # (实测 64 并发丢 15 条, 表现为 connection reset), 抬高一点。
@@ -1505,7 +1646,9 @@ def main():
         daemon_threads = True
 
     srv = Server(("0.0.0.0", port), Handler)
-    print(f"[http] 监听 :{port}, 库存 {count_series()} 条", flush=True)
+    log(f"[http] 监听 :{port}，库存 {count_series()} 条，"
+        f"日志级别 {LOG_LEVEL}，统计窗口 {STAT_SEC}s，"
+        f"{'每 ' + str(REFRESH_SEC) + 's 刷一次' if REFRESH_SEC else '定时刷新关闭'}")
     srv.serve_forever()
 
 
