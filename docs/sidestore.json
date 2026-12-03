@@ -16,7 +16,7 @@
         {
           "version": "1.0.61",
           "date": "2026-12-03",
-          "localizedDescription": "chore: 预览解码失败日志带上底层 OSStatus；补齐工程文件（Follow/Orientation 等新增源文件）",
+          "localizedDescription": "取流改成了官方 App 用的签名方式：之前一直「获取不到可用清晰度」的剧集，现在能正常出 1080p，不用再等本机转码。推荐页预览起得更快，点进播放页也接着刚才那一秒继续播，不会从第一秒重来。",
           "downloadURL": "https://github.com/gengbo1999/hongguo-box/releases/latest/download/ShortDramaBox-unsigned.ipa",
           "size": 1202127,
           "minOSVersion": "17.0"
